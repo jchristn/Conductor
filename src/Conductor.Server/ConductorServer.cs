@@ -147,7 +147,7 @@ namespace Conductor.Server
 
             // Initialize database
             _Logging.Info(_Header + "initializing database");
-            _Database = CreateDatabaseDriver(_Settings.Database);
+            _Database = DatabaseDriverFactory.Create(_Settings.Database);
             await _Database.InitializeAsync(_TokenSource.Token).ConfigureAwait(false);
             _Logging.Info(_Header + "database initialized: " + _Settings.Database.Type.ToString());
 
@@ -389,23 +389,6 @@ namespace Conductor.Server
 
             // Dispose cancellation token source
             _TokenSource?.Dispose();
-        }
-
-        private static DatabaseDriverBase CreateDatabaseDriver(DatabaseSettings settings)
-        {
-            switch (settings.Type)
-            {
-                case DatabaseTypeEnum.Sqlite:
-                    return new SqliteDatabaseDriver(settings);
-                case DatabaseTypeEnum.PostgreSql:
-                    return new PostgreSqlDatabaseDriver(settings);
-                case DatabaseTypeEnum.SqlServer:
-                    return new SqlServerDatabaseDriver(settings);
-                case DatabaseTypeEnum.MySql:
-                    return new MySqlDatabaseDriver(settings);
-                default:
-                    throw new ArgumentException("Unsupported database type: " + settings.Type);
-            }
         }
 
         private static void RegisterRoutes()

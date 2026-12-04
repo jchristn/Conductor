@@ -47,7 +47,9 @@ docker compose up -d
 ```
 
 The server will be available at `http://127.0.0.1:9000` and the dashboard at `http://127.0.0.1:9100`. Examples in this document use `127.0.0.1` rather than `localhost` for loopback addresses, because some clients (notably on Windows) try IPv6 `::1` first for `localhost` and stall before falling back to IPv4.
-The Compose file uses the named Docker Hub images `jchristn77/conductor-server:v1.1.1` and `jchristn77/conductor-dashboard:v1.1.1`, starts PostgreSQL with a persisted `conductor-postgres-data` volume, and runs a one-shot `conductor-db-init` container to create the database schema and factory default records.
+The Compose file uses the named Docker Hub images `jchristn77/conductor-server:v1.1.1`, `jchristn77/conductor-mcp:v1.1.1`, and `jchristn77/conductor-dashboard:v1.1.1`, starts PostgreSQL with a persisted `conductor-postgres-data` volume, and runs a one-shot `conductor-db-init` container to create the database schema and factory default records.
+
+The MCP server (`conductor-mcp`) starts once the REST server is healthy, reads `docker/conductor-mcp.json`, and uses the same PostgreSQL database. It serves Streamable HTTP at `http://localhost:9001/mcp` and TCP on port `9002`, published on the host's loopback interface only because the MCP server has no authentication. Connect Claude Code with `claude mcp add --transport http conductor http://localhost:9001/mcp`. See [MCP_API.md](./MCP_API.md).
 
 The dashboard container receives `CONDUCTOR_SERVER_URL=http://localhost:9000` from `docker/compose.yaml` (quoted as written in that file), so the login page points browsers at the host-exposed Conductor API by default.
 
@@ -100,6 +102,25 @@ The first-run tenant is `default`, and the printed "API Key" (the tenant bearer 
 
 A credential can call only the virtual model runners in its own tenant, and this includes global admins. To use the first-run token with Claude Code or an SDK, create the VMR in tenant `default`.
 
+#### Build and Run MCP Server
+
+The MCP server (`Conductor.McpServer`) is a separate process that runs alongside the REST server and exposes Conductor management operations as MCP tools. It reads and writes the same database as the REST server, so start the REST server first and point the MCP server's `Database` settings at the same database.
+
+```bash
+cd src/Conductor.McpServer
+dotnet run
+```
+
+The MCP server reads its settings from `conductor-mcp.json` in the current working directory, or from the path given as the first argument, and creates the file with defaults if it does not exist. The file has three sections:
+
+| Section | Contents | Default |
+|---------|----------|---------|
+| `Database` | Same fields as `Database` in `conductor.json` | SQLite, `./conductor.db` |
+| `Logging` | Same fields as `Logging` in `conductor.json` | `logs/conductor-mcp.log.<date>` |
+| `Mcp` | Transports, listener addresses, ports, and paths | HTTP on `localhost:9001` (`/mcp`), TCP on `127.0.0.1:9002` |
+
+With SQLite, set `Database.Filename` to the REST server's database file, for example `../Conductor.Server/conductor.db` when both run from their project directories. The defaults bind loopback only; see [Limit network exposure of the MCP server](#limit-network-exposure-of-the-mcp-server). The endpoint health and QoS runtime tools read in-memory state that lives in the REST server process, so they report that the service is not configured when the MCP server runs on its own. See [MCP_API.md](./MCP_API.md).
+
 #### Build and Run Dashboard
 
 ```bash
@@ -145,7 +166,7 @@ Replay Tour and Setup Wizard are in the **?** help menu in the page header. The 
 - [REST_API.md](./REST_API.md): management API routes, resource shapes, proxy behavior, request history, analytics, and observability.
 - [TELEMETRY.md](./TELEMETRY.md): OpenTelemetry metrics and traces, the Prometheus/Grafana/Loki/Tempo stack, dashboards, and how to integrate telemetry into your environment.
 - [QOS_OVERVIEW.md](./QOS_OVERVIEW.md): per-VMR QoS queueing: concepts, traffic classes, disciplines, how to classify and configure profiles, and how to monitor them.
-- [MCP_API.md](./MCP_API.md): the tools exposed by the optional MCP server.
+- [MCP_API.md](./MCP_API.md): running the optional MCP server and the tools it exposes.
 - [ANALYTICS.md](./ANALYTICS.md): product plan for the Analytics workspace.
 - [ANALYTICS_PLAN.md](./ANALYTICS_PLAN.md): implementation tracker for the Analytics workspace.
 - [ADR 0002](./docs/adr/0002-analytics-workspace.md): Analytics workspace API, retention, authorization, saved-report, and export decisions.
@@ -233,7 +254,7 @@ The SDKs include helpers for:
 
 ## Upgrading to v1.1.1
 
-v1.1.1 is a bug-fix release with no schema or configuration changes. Internal operations such as tenant deletion, backup export, model access evaluation, and endpoint health monitoring previously processed only the first 1,000 records of each list; they now process every record. If you deleted a tenant, QoS profile, load-balancing policy, model access policy, model definition, model configuration, endpoint, endpoint group, or user in a deployment that had more than 1,000 records of a related type, check for orphaned records or stale references. Take a new backup if earlier backups were made from such a deployment. See [CHANGELOG.md](./CHANGELOG.md#v111).
+v1.1.1 has no schema changes. It adds the standalone MCP server: a new `jchristn77/conductor-mcp` image and a `conductor-mcp` service in `docker/compose.yaml` that reads the new `docker/conductor-mcp.json`. Existing deployments are unaffected until they add that service. See [Build and Run MCP Server](#build-and-run-mcp-server) and [MCP_API.md](./MCP_API.md). Internal operations such as tenant deletion, backup export, model access evaluation, and endpoint health monitoring previously processed only the first 1,000 records of each list; they now process every record. If you deleted a tenant, QoS profile, load-balancing policy, model access policy, model definition, model configuration, endpoint, endpoint group, or user in a deployment that had more than 1,000 records of a related type, check for orphaned records or stale references. Take a new backup if earlier backups were made from such a deployment. See [CHANGELOG.md](./CHANGELOG.md#v111).
 
 ## Upgrading to v1.1.0
 
@@ -1078,7 +1099,7 @@ Request history captures request and response bodies by default, which can inclu
 
 ### Limit network exposure of the MCP server
 
-The optional MCP server (`Conductor.McpServer`) exposes tenant data and management tools and listens on HTTP `localhost:9001` and TCP `127.0.0.1:9002` by default. Connect to the HTTP transport with the host name in `HttpHostname` (`localhost` by default), not `127.0.0.1`: it is served by .NET `HttpListener`, which can bind `localhost` to IPv6 `::1` only and matches the request's host name against that binding. Keep it bound to the loopback interface, and if remote agents need it, put it behind an authenticating reverse proxy with TLS rather than binding it to a public interface. Disable the transport you do not use (`EnableHttpServer`, `EnableTcpServer`). See [MCP_API.md](./MCP_API.md#transports).
+The optional MCP server (`Conductor.McpServer`) runs as its own process, has no authentication, exposes tenant data and management tools, and listens on HTTP `localhost:9001` and TCP `127.0.0.1:9002` by default. In Docker it must bind all interfaces inside the container (`docker/conductor-mcp.json` sets `HttpHostname` to `*` and `TcpBindAddress` to `0.0.0.0`), so `docker/compose.yaml` publishes its ports on the host's loopback interface only (`127.0.0.1:9001` and `127.0.0.1:9002`); keep it that way. Connect to the HTTP transport with the host name in `HttpHostname` (`localhost` by default), not `127.0.0.1`: it is served by .NET `HttpListener`, which can bind `localhost` to IPv6 `::1` only and matches the request's host name against that binding. Keep it bound to the loopback interface, and if remote agents need it, put it behind an authenticating reverse proxy with TLS rather than binding it to a public interface. Disable the transport you do not use (`EnableHttpServer`, `EnableTcpServer`). See [MCP_API.md](./MCP_API.md#transports).
 
 ### Keep logs and telemetry
 
@@ -1180,6 +1201,7 @@ Response includes:
 The included Docker Compose setup uses named Docker Hub images:
 
 - **Server**: `jchristn77/conductor-server:v1.1.1`
+- **MCP server**: `jchristn77/conductor-mcp:v1.1.1`
 - **Dashboard**: `jchristn77/conductor-dashboard:v1.1.1`
 
 ### Building Docker Images
@@ -1190,10 +1212,13 @@ Windows:
 # Build and push server with the specified tag and latest
 build-server.bat v1.1.1
 
+# Build and push MCP server with the specified tag and latest
+build-mcp.bat v1.1.1
+
 # Build and push dashboard with the specified tag and latest
 build-dashboard.bat v1.1.1
 
-# Build and push both images with the specified tag and latest
+# Build and push all three images with the specified tag and latest
 build-all.bat v1.1.1
 ```
 
@@ -1201,6 +1226,7 @@ macOS and Linux:
 
 ```bash
 ./build-server.sh v1.1.1
+./build-mcp.sh v1.1.1
 ./build-dashboard.sh v1.1.1
 ./build-all.sh v1.1.1
 ```

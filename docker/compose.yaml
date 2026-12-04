@@ -63,6 +63,31 @@ services:
       retries: 3
       start_period: 5s
 
+  # MCP server: exposes Conductor management operations as MCP tools against the same database.
+  # It has no authentication, so its ports are published on the host's loopback interface only.
+  # Connect with: claude mcp add --transport http conductor http://localhost:9001/mcp
+  conductor-mcp:
+    image: jchristn77/conductor-mcp:v1.1.1
+    container_name: conductor-mcp
+    ports:
+      - "127.0.0.1:9001:9001"
+      - "127.0.0.1:9002:9002"
+    volumes:
+      - ./conductor-mcp.json:/app/conductor-mcp.json:ro
+      - ./logs:/app/logs
+    environment:
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    depends_on:
+      conductor:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9001/"]
+      interval: 5s
+      timeout: 2s
+      retries: 2
+      start_period: 5s
+
   conductor-ui:
     image: jchristn77/conductor-dashboard:v1.1.1
     container_name: conductor-ui

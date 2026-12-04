@@ -19,6 +19,9 @@ set "ROOT_DIR=%~dp0"
 call "%ROOT_DIR%build-server.bat" "%IMAGE_TAG%"
 if errorlevel 1 exit /b %errorlevel%
 
+call "%ROOT_DIR%build-mcp.bat" "%IMAGE_TAG%"
+if errorlevel 1 exit /b %errorlevel%
+
 call "%ROOT_DIR%build-dashboard.bat" "%IMAGE_TAG%"
 if errorlevel 1 exit /b %errorlevel%
 

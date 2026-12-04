@@ -1,0 +1,35 @@
+{
+  "Database": {
+    "Type": "PostgreSql",
+    "Hostname": "conductor-postgres",
+    "Port": 5432,
+    "DatabaseName": "conductor",
+    "Username": "conductor",
+    "Password": "conductor",
+    "RequireEncryption": false
+  },
+  "Logging": {
+    "Servers": [],
+    "LogDirectory": "./logs/",
+    "LogFilename": "conductor-mcp.log",
+    "FileLogging": true,
+    "IncludeDateInFilename": true,
+    "ConsoleLogging": true,
+    "EnableColors": false,
+    "MinimumSeverity": 1
+  },
+  "Mcp": {
+    "EnableHttpServer": true,
+    "HttpHostname": "*",
+    "HttpPort": 9001,
+    "HttpMcpPath": "/mcp",
+    "HttpRpcPath": "/mcp/rpc",
+    "HttpEventsPath": "/mcp/events",
+    "EnableTcpServer": true,
+    "TcpBindAddress": "0.0.0.0",
+    "TcpPort": 9002,
+    "SessionTimeoutSeconds": 300,
+    "EnableCors": true,
+    "ServerName": "Conductor.McpServer"
+  }
+}

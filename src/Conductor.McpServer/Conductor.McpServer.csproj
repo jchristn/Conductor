@@ -1,19 +1,31 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Conductor.McpServer</RootNamespace>
+    <AssemblyName>Conductor.McpServer</AssemblyName>
+    <StartupObject>Conductor.McpServer.Program</StartupObject>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <DocumentationFile>bin\$(Configuration)\$(TargetFramework)\Conductor.McpServer.xml</DocumentationFile>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <IsPackable>false</IsPackable>
     <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1</AssemblyVersion>
+    <FileVersion>1.1.1</FileVersion>
+    <InformationalVersion>1.1.1</InformationalVersion>
     <Authors>Joel Christner</Authors>
     <Company>Joel Christner</Company>
     <Product>Conductor</Product>
-    <Description>MCP Server integration for Conductor - Exposes Conductor APIs as MCP tools</Description>
+    <Title>Conductor MCP Server</Title>
+    <Description>Standalone Model Context Protocol server for Conductor. Runs alongside the Conductor REST server against the same database and exposes Conductor management operations as MCP tools over Streamable HTTP and TCP.</Description>
     <Copyright>Copyright (c) 2025 Joel Christner</Copyright>
+    <RepositoryUrl>https://github.com/jchristn/Conductor</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseFile>LICENSE.md</PackageLicenseFile>
   </PropertyGroup>
 
   <ItemGroup>

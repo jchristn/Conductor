@@ -6,6 +6,34 @@ light management operations as MCP tools, so an LLM agent can inspect and reason
 deployment. Tools are invoked with the standard MCP `tools/call` request, passing the tool `name` and an
 `arguments` object matching the input schema below.
 
+## Running the server
+
+`Conductor.McpServer` is a standalone server that runs alongside the Conductor REST server and reads and writes
+the same database. It has its own Docker image, `jchristn77/conductor-mcp`, built by `build-mcp.sh` /
+`build-mcp.bat` and by `build-all.sh` / `build-all.bat`.
+
+- **Docker Compose:** `docker/compose.yaml` runs it as the `conductor-mcp` service with `docker/conductor-mcp.json`,
+  after the REST server is healthy, and publishes ports `9001` and `9002` on the host's loopback interface only.
+- **From source:** `cd src/Conductor.McpServer && dotnet run`. Settings are read from `conductor-mcp.json` in the
+  working directory, or from the path given as the first argument, and the file is created with defaults if it is
+  missing. Set its `Database` section to the same database as the REST server's `conductor.json`.
+
+The settings file has three sections: `Database` and `Logging` (the same fields as in `conductor.json`; logs default
+to `logs/conductor-mcp.log.<date>`) and `Mcp` (`EnableHttpServer`, `HttpHostname`, `HttpPort`, `HttpMcpPath`,
+`HttpRpcPath`, `HttpEventsPath`, `EnableTcpServer`, `TcpBindAddress`, `TcpPort`, `SessionTimeoutSeconds`,
+`EnableCors`, `ServerName`, and `ServerVersion`, which defaults to the Conductor version). Inside a container,
+set `HttpHostname` to `*` and `TcpBindAddress` to `0.0.0.0`, as `docker/conductor-mcp.json` does; the defaults bind
+loopback only. `GET /` on the HTTP port returns `200` and serves as the health check.
+
+The MCP server has no authentication. Keep it on the loopback interface, or put it behind an authenticating
+reverse proxy with TLS. See "Limit network exposure of the MCP server" in the README.
+
+The endpoint health tool (`conductor_get_endpoint_health`) and the QoS runtime tools (`conductor_list_qos_runtime`,
+`conductor_get_qos_runtime`, `conductor_get_qos_runtime_history`) read in-memory state that lives in the REST
+server process. The standalone server cannot reach that state, so these tools return an error result saying the
+service is not configured. Use the REST routes `GET /v1.0/modelrunnerendpoints/health` and `GET /v1.0/qosruntime`
+instead.
+
 ## Transports
 
 | Transport | Default address | Notes |

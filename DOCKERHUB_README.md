@@ -11,9 +11,10 @@ This page covers running Conductor from the published Docker images. The full so
 | Image | Purpose | Default Port |
 |-------|---------|--------------|
 | [`jchristn77/conductor-server`](https://hub.docker.com/r/jchristn77/conductor-server) | REST API, inference proxy, routing engine | 9000 |
+| [`jchristn77/conductor-mcp`](https://hub.docker.com/r/jchristn77/conductor-mcp) | MCP server exposing Conductor management tools to LLM agents | 9001 (HTTP), 9002 (TCP) |
 | [`jchristn77/conductor-dashboard`](https://hub.docker.com/r/jchristn77/conductor-dashboard) | React management UI | 9100 |
 
-Both images publish versioned tags (the current published tag is `v1.1.1`) alongside `latest`.
+All three images publish versioned tags (the current published tag is `v1.1.1`) alongside `latest`.
 
 ## What you can do with it
 
@@ -29,7 +30,7 @@ Nothing about a route has to be a guess before you save it. Preflight validation
 
 ## Architecture
 
-Conductor ships as two containers over a database. The **server** hosts the management REST API and the inference proxy in one process. Management calls create and configure resources; everything else falls through to the proxy, which resolves the target VMR, runs the routing decision, forwards the request to the chosen backend, and streams the response back, including token-by-token SSE and chunked responses, with time-to-first-token captured along the way. The **dashboard** is a static React app that talks to the server's API and gives you a full UI for every entity plus live health.
+Conductor ships as two containers over a database, plus an optional third. The **server** hosts the management REST API and the inference proxy in one process. Management calls create and configure resources; everything else falls through to the proxy, which resolves the target VMR, runs the routing decision, forwards the request to the chosen backend, and streams the response back, including token-by-token SSE and chunked responses, with time-to-first-token captured along the way. The **dashboard** is a static React app that talks to the server's API and gives you a full UI for every entity plus live health. The optional **MCP server** runs beside them against the same database and exposes Conductor management operations as [Model Context Protocol](https://modelcontextprotocol.io) tools, so an agent such as Claude Code can inspect and manage a deployment. It has no authentication, so publish its ports on loopback only or put it behind an authenticating reverse proxy.
 
 State lives in a relational database. PostgreSQL is the default in the Docker setup and runs as its own container with a persisted volume; SQLite, SQL Server, and MySQL are also supported, so a laptop can run entirely on a single SQLite file while production runs on Postgres.
 
@@ -37,7 +38,7 @@ Observability is built in rather than bolted on. The server emits OpenTelemetry 
 
 ## Getting started
 
-The complete stack (server, dashboard, PostgreSQL, schema init, and the observability services) is defined in `docker/compose.yaml` in the repository. Clone it and bring everything up:
+The complete stack (server, MCP server, dashboard, PostgreSQL, schema init, and the observability services) is defined in `docker/compose.yaml` in the repository. Clone it and bring everything up:
 
 ```bash
 git clone https://github.com/jchristn/Conductor.git
@@ -85,6 +86,7 @@ The Compose stack exposes the following. When you run containers individually, p
 | Service | Port | Notes |
 |---------|------|-------|
 | Conductor server | 9000 | REST API and inference proxy |
+| Conductor MCP server | 9001 / 9002 | Streamable HTTP at `/mcp` / TCP; published on `127.0.0.1` only |
 | Conductor dashboard | 9100 | Management UI |
 | PostgreSQL | 5432 | Default database |
 | Grafana | 3000 | Dashboards; anonymous admin access |

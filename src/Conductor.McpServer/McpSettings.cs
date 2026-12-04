@@ -150,12 +150,12 @@ namespace Conductor.McpServer
 
         /// <summary>
         /// Server version advertised in MCP initialize response.
-        /// Default is "1.0.0".
+        /// Default is the Conductor.McpServer assembly version (for example "1.1.1"); null or empty assigns the default.
         /// </summary>
         public string ServerVersion
         {
             get => _ServerVersion;
-            set => _ServerVersion = (String.IsNullOrEmpty(value) ? "1.0.0" : value);
+            set => _ServerVersion = (String.IsNullOrEmpty(value) ? _DefaultServerVersion : value);
         }
 
         #endregion
@@ -174,7 +174,8 @@ namespace Conductor.McpServer
         private int _SessionTimeoutSeconds = 300;
         private bool _EnableCors = true;
         private string _ServerName = "Conductor.McpServer";
-        private string _ServerVersion = "1.0.0";
+        private static readonly string _DefaultServerVersion = typeof(McpSettings).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        private string _ServerVersion = _DefaultServerVersion;
 
         #endregion
 

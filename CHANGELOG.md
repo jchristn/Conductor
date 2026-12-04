@@ -2,6 +2,11 @@
 
 ## v1.1.1
 
+- `Conductor.McpServer` is now a standalone, runnable server that runs alongside the REST server against the same database. It reads `conductor-mcp.json` (or the path given as the first argument), creates it with defaults when missing, and shuts down cleanly on `SIGTERM` and `SIGINT`. The file has `Database`, `Logging` (default `logs/conductor-mcp.log`), and `Mcp` sections. Previously the project was a class library that only the `Test.McpServer` harness hosted.
+- Added the `jchristn77/conductor-mcp` Docker image (`src/Conductor.McpServer/Dockerfile`), the `build-mcp.sh` and `build-mcp.bat` scripts, and the image to `build-all.sh` and `build-all.bat`.
+- `docker/compose.yaml` runs the MCP server as the `conductor-mcp` service with `docker/conductor-mcp.json`, after the REST server is healthy, with a `GET /` healthcheck. Its ports (`9001` HTTP, `9002` TCP) are published on the host's loopback interface only, because the MCP server has no authentication.
+- The MCP server now advertises the Conductor version in `serverInfo.version` by default, instead of `1.0.0`.
+- Added `DatabaseDriverFactory` in `Conductor.Core`, used by both the REST server and the MCP server to create the database driver.
 - Fixed internal operations that read only the first 1,000 records of a list. They requested `MaxResults = 10000`, which is capped at 1,000, and never followed the continuation token, so any records past the first 1,000 were silently skipped. Every such operation now reads all pages through the new `EnumerationHelper.EnumerateAllAsync`. Affected operations:
   - Tenant delete and purge left subordinate records behind.
   - Backup export omitted records of every entity type.
