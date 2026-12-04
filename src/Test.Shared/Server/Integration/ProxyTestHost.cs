@@ -67,6 +67,12 @@ namespace Test.Shared.Server.Integration
         /// </summary>
         public RequestHistoryService RequestHistory { get; private set; }
 
+        /// <summary>
+        /// Runtime statistics shared by routing and the proxy, so tests can read what the proxy recorded per endpoint.
+        /// Never null.
+        /// </summary>
+        public EndpointRuntimeStatsService RuntimeStats { get; } = new EndpointRuntimeStatsService();
+
         private readonly string _DatabaseFile = Path.Combine(Path.GetTempPath(), "conductor_proxy_test_" + Guid.NewGuid().ToString("N") + ".db");
         private readonly string _HistoryDirectory = Path.Combine(Path.GetTempPath(), "conductor_proxy_history_" + Guid.NewGuid().ToString("N"));
         private Webserver _App;
@@ -113,7 +119,7 @@ namespace Test.Shared.Server.Integration
 
             AuthenticationService auth = new AuthenticationService(Database, Logging, new List<string> { "test-admin-key" });
             ModelAccessControlService access = new ModelAccessControlService(Database, Logging, accessSettings);
-            RoutingDecisionService routing = new RoutingDecisionService(Database, Logging, null, null, null, access, accessSettings, null, anthropicSettings);
+            RoutingDecisionService routing = new RoutingDecisionService(Database, Logging, null, null, null, access, accessSettings, RuntimeStats, anthropicSettings);
             _Proxy = new ProxyController(
                 Database,
                 auth,
@@ -126,7 +132,7 @@ namespace Test.Shared.Server.Integration
                 null,
                 accessSettings,
                 access,
-                null,
+                RuntimeStats,
                 null,
                 null,
                 anthropicSettings,

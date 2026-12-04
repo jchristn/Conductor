@@ -122,6 +122,9 @@ namespace Conductor.Core.Telemetry
         /// <summary>Metric name: inference upstream error counter.</summary>
         public const string MetricInferenceUpstreamErrors = "conductor.inference.upstream.errors";
 
+        /// <summary>Metric name: same-request retry counter.</summary>
+        public const string MetricInferenceRetries = "conductor.inference.retries";
+
         /// <summary>Metric name: routing decision counter.</summary>
         public const string MetricRoutingDecisions = "conductor.routing.decisions";
 
@@ -242,6 +245,10 @@ namespace Conductor.Core.Telemetry
         /// <summary>Inference upstream error counter. Never null.</summary>
         public static Counter<long> InferenceUpstreamErrors { get; } =
             _InferenceMeter.CreateCounter<long>(MetricInferenceUpstreamErrors, "{error}", "Upstream failures encountered while proxying inference requests.");
+
+        /// <summary>Same-request retry counter: one increment each time a failed attempt is retried on another endpoint. Never null.</summary>
+        public static Counter<long> InferenceRetries { get; } =
+            _InferenceMeter.CreateCounter<long>(MetricInferenceRetries, "{retry}", "Proxied requests retried on another endpoint after a failed attempt.");
 
         /// <summary>Routing decision counter. Never null.</summary>
         public static Counter<long> RoutingDecisions { get; } =

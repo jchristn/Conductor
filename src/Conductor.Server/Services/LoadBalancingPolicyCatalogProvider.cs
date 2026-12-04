@@ -25,6 +25,8 @@ namespace Conductor.Server.Services
                 LoadBalancingPolicyOperatorEnum.Equal, LoadBalancingPolicyOperatorEnum.NotEqual, LoadBalancingPolicyOperatorEnum.LessThan, LoadBalancingPolicyOperatorEnum.LessThanOrEqual, LoadBalancingPolicyOperatorEnum.GreaterThan, LoadBalancingPolicyOperatorEnum.GreaterThanOrEqual),
             Metric("runtime.backoffActive", "Runtime Backoff Active", "Whether adaptive runtime backoff is currently active for the endpoint.", "runtime", LoadBalancingMetricValueTypeEnum.Boolean, true, false, null,
                 LoadBalancingPolicyOperatorEnum.Equal, LoadBalancingPolicyOperatorEnum.NotEqual),
+            Metric("runtime.recovering", "Runtime Recovering", "Whether the endpoint's transient backoff has expired but it has not succeeded since the failure that started it.", "runtime", LoadBalancingMetricValueTypeEnum.Boolean, true, false, null,
+                LoadBalancingPolicyOperatorEnum.Equal, LoadBalancingPolicyOperatorEnum.NotEqual),
             Metric("runtime.backoffRemainingMs", "Runtime Backoff Remaining", "Remaining transient backoff time in milliseconds.", "runtime", LoadBalancingMetricValueTypeEnum.Number, true, true, "asc",
                 LoadBalancingPolicyOperatorEnum.Equal, LoadBalancingPolicyOperatorEnum.NotEqual, LoadBalancingPolicyOperatorEnum.LessThan, LoadBalancingPolicyOperatorEnum.LessThanOrEqual, LoadBalancingPolicyOperatorEnum.GreaterThan, LoadBalancingPolicyOperatorEnum.GreaterThanOrEqual),
             Metric("runtime.inFlight", "Runtime In-Flight", "Runtime-tracked requests currently in flight to this endpoint.", "runtime", LoadBalancingMetricValueTypeEnum.Number, true, true, "asc",

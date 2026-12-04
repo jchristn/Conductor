@@ -533,6 +533,7 @@ namespace Conductor.Core.Database.SqlServer.Queries
                 modelrunnerendpointids NVARCHAR(MAX),
                 adaptiveloadbalancing NVARCHAR(MAX),
                 keepwarm NVARCHAR(MAX),
+                retrysettings NVARCHAR(MAX),
                 endpointgroups NVARCHAR(MAX),
                 endpointgroupids NVARCHAR(MAX),
                 modelconfigurationids NVARCHAR(MAX),
@@ -904,6 +905,13 @@ namespace Conductor.Core.Database.SqlServer.Queries
         /// </summary>
         public static readonly string AddKeepWarmColumn = @"
             ALTER TABLE virtualmodelrunners ADD keepwarm NVARCHAR(MAX);
+        ";
+
+        /// <summary>
+        /// Add retrysettings column to virtualmodelrunners table (migration).
+        /// </summary>
+        public static readonly string AddRetrySettingsColumn = @"
+            ALTER TABLE virtualmodelrunners ADD retrysettings NVARCHAR(MAX);
         ";
 
         /// <summary>

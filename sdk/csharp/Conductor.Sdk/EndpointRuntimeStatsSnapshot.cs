@@ -91,5 +91,11 @@ namespace Conductor.Sdk
         /// UTC timestamp when transient backoff ends.
         /// </summary>
         public DateTime? BackoffUntilUtc { get; set; } = null;
+
+        /// <summary>
+        /// Whether the endpoint is recovering: transient backoff has expired but the endpoint has not succeeded since.
+        /// Adaptive selection limits a recovering endpoint's concurrent traffic. Default is false.
+        /// </summary>
+        public bool Recovering { get; set; } = false;
     }
 }

@@ -460,6 +460,7 @@ namespace Conductor.Core.Database.MySql.Queries
                 modelrunnerendpointids TEXT,
                 adaptiveloadbalancing TEXT,
                 keepwarm TEXT,
+                retrysettings TEXT,
                 endpointgroups TEXT,
                 endpointgroupids TEXT,
                 modelconfigurationids TEXT,
@@ -796,6 +797,13 @@ namespace Conductor.Core.Database.MySql.Queries
         /// </summary>
         public static readonly string AddKeepWarmColumn = @"
             ALTER TABLE virtualmodelrunners ADD COLUMN keepwarm TEXT;
+        ";
+
+        /// <summary>
+        /// Add retrysettings column to virtualmodelrunners table (migration).
+        /// </summary>
+        public static readonly string AddRetrySettingsColumn = @"
+            ALTER TABLE virtualmodelrunners ADD COLUMN retrysettings TEXT;
         ";
 
         /// <summary>

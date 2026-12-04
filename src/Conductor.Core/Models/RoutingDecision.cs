@@ -240,6 +240,16 @@ namespace Conductor.Core.Models
         public bool PolicyFallbackUsed { get; set; } = false;
 
         /// <summary>
+        /// Number of upstream attempts made for the request, including the first. Greater than 1 when the request was
+        /// retried on another endpoint. Minimum: 1. Default: 1.
+        /// </summary>
+        public int AttemptCount
+        {
+            get => _AttemptCount;
+            set => _AttemptCount = (value < 1 ? 1 : value);
+        }
+
+        /// <summary>
         /// Whether the request body was mutated before forwarding.
         /// </summary>
         public bool RequestWasMutated { get; set; } = false;
@@ -263,6 +273,8 @@ namespace Conductor.Core.Models
         /// UTC timestamp when the decision was produced.
         /// </summary>
         public DateTime EvaluatedUtc { get; set; } = DateTime.UtcNow;
+
+        private int _AttemptCount = 1;
     }
 
     /// <summary>

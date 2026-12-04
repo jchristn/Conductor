@@ -70,8 +70,12 @@ namespace Conductor.Server.Services
         /// <param name="vmr">Virtual model runner.</param>
         /// <param name="endpoint">Endpoint that handled the request.</param>
         /// <param name="statusCode">Upstream status code.</param>
-        /// <param name="elapsedMs">Total elapsed milliseconds.</param>
-        /// <param name="firstTokenTimeMs">Time to first token, if known.</param>
+        /// <param name="elapsedMs">Milliseconds from when the request was sent to the endpoint until the response completed.
+        /// Must exclude time spent in Conductor's own queues, so the endpoint is not charged for waiting it did not cause.
+        /// Negative values are not recorded.</param>
+        /// <param name="firstTokenTimeMs">Milliseconds from when the request was sent to the endpoint until the first streamed
+        /// token. Pass null for non-streaming responses, where the first byte arrives only after generation ends and would
+        /// measure output length rather than endpoint responsiveness. Null leaves the TTFT average unchanged.</param>
         /// <param name="settings">Adaptive settings for EWMA and backoff defaults.</param>
         /// <param name="responseHeaders">Response headers.</param>
         /// <param name="contentHeaders">Response content headers.</param>
@@ -95,6 +99,7 @@ namespace Conductor.Server.Services
             lock (state.Lock)
             {
                 DecrementPending(state);
+                bool wasRecovering = IsRecovering(state, DateTime.UtcNow);
                 bool success = statusCode < 500 && statusCode != 429;
                 ApplyOutcome(state, effectiveSettings, success, statusCode, null, elapsedMs, firstTokenTimeMs);
                 if (statusCode == 429)
@@ -104,7 +109,14 @@ namespace Conductor.Server.Services
                 }
                 else if (statusCode >= 500)
                 {
-                    ApplyThresholdBackoff(state, effectiveSettings, "Upstream5xx");
+                    if (wasRecovering && UsesGradualRecovery(effectiveSettings))
+                    {
+                        ApplyBackoff(state, effectiveSettings, "Upstream5xx", null, false);
+                    }
+                    else
+                    {
+                        ApplyThresholdBackoff(state, effectiveSettings, "Upstream5xx");
+                    }
                 }
             }
         }
@@ -115,7 +127,8 @@ namespace Conductor.Server.Services
         /// <param name="vmr">Virtual model runner.</param>
         /// <param name="endpoint">Endpoint that failed.</param>
         /// <param name="errorCode">Stable error code.</param>
-        /// <param name="elapsedMs">Elapsed milliseconds.</param>
+        /// <param name="elapsedMs">Milliseconds from when the request was sent to the endpoint until it failed. Negative values
+        /// are not recorded.</param>
         /// <param name="settings">Adaptive settings for EWMA and backoff defaults.</param>
         public void RecordFailure(
             VirtualModelRunner vmr,
@@ -134,6 +147,7 @@ namespace Conductor.Server.Services
             lock (state.Lock)
             {
                 DecrementPending(state);
+                bool wasRecovering = IsRecovering(state, DateTime.UtcNow);
                 string safeErrorCode = SanitizeErrorCode(errorCode);
                 ApplyOutcome(state, effectiveSettings, false, null, safeErrorCode, elapsedMs, null);
                 bool immediate = String.Equals(safeErrorCode, "Timeout", StringComparison.Ordinal)
@@ -141,6 +155,10 @@ namespace Conductor.Server.Services
                 if (immediate)
                 {
                     ApplyBackoff(state, effectiveSettings, safeErrorCode, null, true);
+                }
+                else if (wasRecovering && UsesGradualRecovery(effectiveSettings))
+                {
+                    ApplyBackoff(state, effectiveSettings, safeErrorCode, null, false);
                 }
                 else
                 {
@@ -286,6 +304,7 @@ namespace Conductor.Server.Services
                 {
                     state.BackoffReason = null;
                     state.BackoffUntilUtc = null;
+                    state.RecoveryPending = false;
                     state.LastUpdateUtc = DateTime.UtcNow;
                 }
             }
@@ -347,6 +366,7 @@ namespace Conductor.Server.Services
                     BackoffActive = backoffActive,
                     BackoffReason = backoffActive ? state.BackoffReason : null,
                     BackoffUntilUtc = backoffActive ? state.BackoffUntilUtc : null,
+                    Recovering = IsRecovering(state, now),
                     LastSelectedUtc = state.LastSelectedUtc,
                     LastAdmittedUtc = state.LastAdmittedUtc,
                     SelectionSequence = state.SelectionSequence,
@@ -382,6 +402,7 @@ namespace Conductor.Server.Services
             if (success)
             {
                 state.ConsecutiveFailures = 0;
+                state.RecoveryPending = false;
             }
             else
             {
@@ -441,7 +462,19 @@ namespace Conductor.Server.Services
 
             state.BackoffReason = SanitizeErrorCode(reason);
             state.BackoffUntilUtc = DateTime.UtcNow.Add(duration);
+            state.RecoveryPending = true;
             state.LastUpdateUtc = DateTime.UtcNow;
+        }
+
+        private static bool IsRecovering(RuntimeStatsState state, DateTime now)
+        {
+            bool backoffActive = state.BackoffUntilUtc.HasValue && state.BackoffUntilUtc.Value > now;
+            return state.RecoveryPending && !backoffActive;
+        }
+
+        private static bool UsesGradualRecovery(AdaptiveLoadBalancingSettings settings)
+        {
+            return settings != null && settings.GradualRecovery && settings.ExcludeBackoffEndpoints;
         }
 
         private static TimeSpan? ParseRetryAfter(HttpResponseHeaders responseHeaders, HttpContentHeaders contentHeaders, AdaptiveLoadBalancingSettings settings)
@@ -591,6 +624,7 @@ namespace Conductor.Server.Services
             public int ConsecutiveFailures { get; set; }
             public string BackoffReason { get; set; }
             public DateTime? BackoffUntilUtc { get; set; }
+            public bool RecoveryPending { get; set; }
             public DateTime? LastSelectedUtc { get; set; }
             public DateTime? LastAdmittedUtc { get; set; }
             public long SelectionSequence { get; set; }

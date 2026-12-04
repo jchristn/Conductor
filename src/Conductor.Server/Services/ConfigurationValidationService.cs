@@ -150,6 +150,7 @@ namespace Conductor.Server.Services
             }
 
             ValidateAdaptiveLoadBalancing(result, vmr);
+            ValidateRetry(result, vmr);
             ValidateKeepWarm(result, vmr, endpoints);
             await ValidateEndpointGroupReferencesAsync(result, tenantId, vmr, endpoints, token).ConfigureAwait(false);
             ValidateEndpointGroups(result, vmr, endpoints);
@@ -648,6 +649,26 @@ namespace Conductor.Server.Services
 
             if (consumed != text.Length) return null;
             return negative ? -1 : (long)total;
+        }
+
+        private static void ValidateRetry(ResourceValidationResult result, VirtualModelRunner vmr)
+        {
+            RetrySettings settings = vmr.Retry ?? new RetrySettings();
+            List<int> statusCodes = settings.RetryOnStatusCodes ?? new List<int>();
+            List<int> invalidCodes = statusCodes.Where(code => code < 400 || code > 599).ToList();
+            if (invalidCodes.Count > 0)
+            {
+                AddError(result, "RetryStatusCodeInvalid", "Retry.RetryOnStatusCodes", "Retry status codes must be between 400 and 599; invalid: " + String.Join(", ", invalidCodes) + ".");
+            }
+
+            if (settings.Enabled
+                && settings.MaxAttempts > 1
+                && statusCodes.Count < 1
+                && !settings.RetryOnConnectionFailure
+                && !settings.RetryOnTimeout)
+            {
+                AddWarning(result, "RetryHasNoTriggers", "Retry", "Retries are enabled, but no status code, connection failure, or timeout triggers a retry, so requests are never retried.");
+            }
         }
 
         private static void ValidateAdaptiveLoadBalancing(ResourceValidationResult result, VirtualModelRunner vmr)

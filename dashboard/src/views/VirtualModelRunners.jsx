@@ -163,6 +163,8 @@ function createDefaultAdaptiveLoadBalancing() {
     FailureThreshold: 3,
     ExcludeBackoffEndpoints: true,
     BackoffBreaksSessionAffinity: true,
+    GradualRecovery: true,
+    RecoveryMaxInFlight: 1,
     Weights: {
       Success: 35,
       Latency: 25,
@@ -214,6 +216,52 @@ export function keepWarmToPayload(value) {
     IntervalMs: parseInt(source.IntervalMs, 10) || 300000,
     KeepAlive: String(source.KeepAlive || '').trim() || '30m',
     TimeoutMs: parseInt(source.TimeoutMs, 10) || 300000
+  };
+}
+
+export const DEFAULT_RETRY_STATUS_CODES = [429, 500, 502, 503, 504];
+
+export function createDefaultRetry() {
+  return {
+    Enabled: true,
+    MaxAttempts: 2,
+    RetryOnConnectionFailure: true,
+    RetryOnTimeout: false,
+    StatusCodesText: DEFAULT_RETRY_STATUS_CODES.join(', ')
+  };
+}
+
+export function normalizeRetry(value) {
+  const source = value || {};
+  return {
+    ...createDefaultRetry(),
+    Enabled: source.Enabled !== false,
+    MaxAttempts: source.MaxAttempts ?? 2,
+    RetryOnConnectionFailure: source.RetryOnConnectionFailure !== false,
+    RetryOnTimeout: source.RetryOnTimeout === true,
+    StatusCodesText: (Array.isArray(source.RetryOnStatusCodes) ? source.RetryOnStatusCodes : DEFAULT_RETRY_STATUS_CODES).join(', ')
+  };
+}
+
+export function parseRetryStatusCodes(text) {
+  const codes = String(text ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => parseInt(item, 10))
+    .filter((code) => Number.isInteger(code));
+  return [...new Set(codes)];
+}
+
+export function retryToPayload(value) {
+  const source = value || createDefaultRetry();
+  const maxAttempts = parseInt(source.MaxAttempts, 10);
+  return {
+    Enabled: source.Enabled !== false,
+    MaxAttempts: Number.isNaN(maxAttempts) ? 2 : Math.min(10, Math.max(1, maxAttempts)),
+    RetryOnConnectionFailure: source.RetryOnConnectionFailure !== false,
+    RetryOnTimeout: source.RetryOnTimeout === true,
+    RetryOnStatusCodes: parseRetryStatusCodes(source.StatusCodesText)
   };
 }
 
@@ -270,6 +318,7 @@ function VirtualModelRunners() {
     ModelRunnerEndpointIds: [],
     AdaptiveLoadBalancing: createDefaultAdaptiveLoadBalancing(),
     KeepWarm: createDefaultKeepWarm(),
+    Retry: createDefaultRetry(),
     EndpointGroupIds: [],
     ModelConfigurationIds: [],
     ModelDefinitionIds: [],
@@ -351,6 +400,7 @@ function VirtualModelRunners() {
       ModelRunnerEndpointIds: [],
       AdaptiveLoadBalancing: createDefaultAdaptiveLoadBalancing(),
       KeepWarm: createDefaultKeepWarm(),
+      Retry: createDefaultRetry(),
       EndpointGroupIds: [],
       ModelConfigurationIds: [],
       ModelDefinitionIds: [],
@@ -390,6 +440,7 @@ function VirtualModelRunners() {
       ModelRunnerEndpointIds: vmr.ModelRunnerEndpointIds || [],
       AdaptiveLoadBalancing: normalizeAdaptiveLoadBalancing(vmr.AdaptiveLoadBalancing),
       KeepWarm: normalizeKeepWarm(vmr.KeepWarm),
+      Retry: normalizeRetry(vmr.Retry),
       EndpointGroupIds: vmr.EndpointGroupIds || [],
       ModelConfigurationIds: vmr.ModelConfigurationIds || [],
       ModelDefinitionIds: vmr.ModelDefinitionIds || [],
@@ -429,6 +480,7 @@ function VirtualModelRunners() {
       ModelRunnerEndpointIds: vmr.ModelRunnerEndpointIds || [],
       AdaptiveLoadBalancing: normalizeAdaptiveLoadBalancing(vmr.AdaptiveLoadBalancing),
       KeepWarm: normalizeKeepWarm(vmr.KeepWarm),
+      Retry: normalizeRetry(vmr.Retry),
       EndpointGroupIds: vmr.EndpointGroupIds || [],
       ModelConfigurationIds: vmr.ModelConfigurationIds || [],
       ModelDefinitionIds: vmr.ModelDefinitionIds || [],
@@ -519,6 +571,7 @@ function VirtualModelRunners() {
         BackoffBaseMs: parseInt(formData.AdaptiveLoadBalancing.BackoffBaseMs),
         BackoffMaxMs: parseInt(formData.AdaptiveLoadBalancing.BackoffMaxMs),
         FailureThreshold: parseInt(formData.AdaptiveLoadBalancing.FailureThreshold),
+        RecoveryMaxInFlight: parseInt(formData.AdaptiveLoadBalancing.RecoveryMaxInFlight),
         Weights: {
           Success: parseFloat(formData.AdaptiveLoadBalancing.Weights.Success),
           Latency: parseFloat(formData.AdaptiveLoadBalancing.Weights.Latency),
@@ -528,6 +581,7 @@ function VirtualModelRunners() {
         }
       },
       KeepWarm: keepWarmToPayload(formData.KeepWarm),
+      Retry: retryToPayload(formData.Retry),
       EndpointGroupIds: formData.EndpointGroupIds || [],
       EndpointGroups: [],
       ModelConfigurationIds: formData.ModelConfigurationIds,
@@ -765,6 +819,16 @@ function VirtualModelRunners() {
       ...formData,
       AdaptiveLoadBalancing: {
         ...formData.AdaptiveLoadBalancing,
+        [field]: value
+      }
+    });
+  };
+
+  const updateRetrySetting = (field, value) => {
+    setFormData({
+      ...formData,
+      Retry: {
+        ...(formData.Retry || createDefaultRetry()),
         [field]: value
       }
     });
@@ -1253,7 +1317,19 @@ function VirtualModelRunners() {
                   <input type="checkbox" checked={formData.AdaptiveLoadBalancing.BackoffBreaksSessionAffinity} onChange={(e) => updateAdaptiveSetting('BackoffBreaksSessionAffinity', e.target.checked)} />
                   Remove session pins during transient backoff
                 </label>
+                <label title="After backoff expires, limit the endpoint's concurrent requests until it succeeds once; a failure while recovering restarts a longer backoff. Applies only when endpoints in backoff are excluded.">
+                  <input type="checkbox" id="adaptiveGradualRecovery" checked={formData.AdaptiveLoadBalancing.GradualRecovery} onChange={(e) => updateAdaptiveSetting('GradualRecovery', e.target.checked)} />
+                  Gradual recovery after backoff
+                </label>
               </div>
+              {formData.AdaptiveLoadBalancing.GradualRecovery && (
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="adaptiveRecoveryMaxInFlight" title="Concurrent requests a recovering endpoint receives before other endpoints are preferred. 1 to 1000.">Recovery Max In-Flight</label>
+                    <input id="adaptiveRecoveryMaxInFlight" type="number" min="1" max="1000" value={formData.AdaptiveLoadBalancing.RecoveryMaxInFlight} onChange={(e) => updateAdaptiveSetting('RecoveryMaxInFlight', e.target.value)} />
+                  </div>
+                </div>
+              )}
               <div className="form-row adaptive-weight-row">
                 <div className="form-group">
                   <label htmlFor="adaptiveWeightSuccess">Success Weight</label>
@@ -1278,6 +1354,45 @@ function VirtualModelRunners() {
               </div>
             </div>
           )}
+
+          <div className="detail-section">
+            <h3>Retries</h3>
+            <div className="checkbox-group">
+              <label title="When a request fails before any response is sent to the client, send it again to an endpoint not yet tried. Applies to completions, embeddings, decisions, model listing, and token counting in every load-balancing mode.">
+                <input
+                  type="checkbox"
+                  id="retryEnabled"
+                  checked={formData.Retry?.Enabled !== false}
+                  onChange={(e) => updateRetrySetting('Enabled', e.target.checked)}
+                />
+                Retry failed requests on another endpoint
+              </label>
+            </div>
+            {formData.Retry?.Enabled !== false && (
+              <>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="retryMaxAttempts" title="Total attempts per request, including the first. 1 disables retries. 1 to 10.">Max Attempts</label>
+                    <input id="retryMaxAttempts" type="number" min="1" max="10" value={formData.Retry?.MaxAttempts ?? 2} onChange={(e) => updateRetrySetting('MaxAttempts', e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="retryStatusCodes" title="Comma-separated upstream HTTP status codes (400 to 599) that trigger a retry. Upstream responses with x-should-retry: false are never retried.">Retry Status Codes</label>
+                    <input id="retryStatusCodes" type="text" value={formData.Retry?.StatusCodesText ?? ''} onChange={(e) => updateRetrySetting('StatusCodesText', e.target.value)} placeholder="429, 500, 502, 503, 504" />
+                  </div>
+                </div>
+                <div className="checkbox-group">
+                  <label title="Retry when the upstream connection fails (refused, reset, DNS, or TLS errors)">
+                    <input type="checkbox" id="retryOnConnectionFailure" checked={formData.Retry?.RetryOnConnectionFailure !== false} onChange={(e) => updateRetrySetting('RetryOnConnectionFailure', e.target.checked)} />
+                    Retry on connection failure
+                  </label>
+                  <label title="Retry when the time-to-first-byte limit expires. A timeout is often a cold model load; retrying starts another load elsewhere after the client has already waited the full limit.">
+                    <input type="checkbox" id="retryOnTimeout" checked={formData.Retry?.RetryOnTimeout === true} onChange={(e) => updateRetrySetting('RetryOnTimeout', e.target.checked)} />
+                    Retry on timeout
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
 
           {formData.LoadBalancingPolicyId && (
             <p className="form-help" style={{ marginTop: '-8px', marginBottom: '16px' }}>
@@ -1869,8 +1984,11 @@ function VirtualModelRunners() {
                         <td>{endpoint.LatencyEwmaMs !== null && endpoint.LatencyEwmaMs !== undefined ? `${endpoint.LatencyEwmaMs.toFixed(0)} ms` : '-'}</td>
                         <td>{endpoint.TimeToFirstTokenEwmaMs !== null && endpoint.TimeToFirstTokenEwmaMs !== undefined ? `${endpoint.TimeToFirstTokenEwmaMs.toFixed(0)} ms` : '-'}</td>
                         <td>
-                          <span className={`service-state-badge ${endpoint.BackoffActive ? 'warning' : 'success'}`}>
-                            {endpoint.BackoffActive ? (endpoint.BackoffReason || 'Backoff') : 'Clear'}
+                          <span
+                            className={`service-state-badge ${endpoint.BackoffActive || endpoint.Recovering ? 'warning' : 'success'}`}
+                            title={!endpoint.BackoffActive && endpoint.Recovering ? 'Backoff has expired but the endpoint has not succeeded since; adaptive selection limits its concurrent traffic' : undefined}
+                          >
+                            {endpoint.BackoffActive ? (endpoint.BackoffReason || 'Backoff') : (endpoint.Recovering ? 'Recovering' : 'Clear')}
                           </span>
                           {endpoint.BackoffUntilUtc && <small className="form-help">{new Date(endpoint.BackoffUntilUtc).toLocaleTimeString()}</small>}
                         </td>
@@ -2150,7 +2268,7 @@ function VirtualModelRunners() {
                         <div className="detail-item"><label>Adaptive Score</label><span>{candidate.AdaptiveScore?.Score !== undefined ? candidate.AdaptiveScore.Score.toFixed(2) : '-'}</span></div>
                         <div className="detail-item"><label>Pending</label><span>{candidate.RuntimeStats?.Pending ?? '-'}</span></div>
                         <div className="detail-item"><label>Latency EWMA</label><span>{candidate.RuntimeStats?.LatencyEwmaMs !== null && candidate.RuntimeStats?.LatencyEwmaMs !== undefined ? `${candidate.RuntimeStats.LatencyEwmaMs.toFixed(0)} ms` : '-'}</span></div>
-                        <div className="detail-item"><label>Backoff</label><span>{candidate.RuntimeStats?.BackoffActive ? (candidate.RuntimeStats.BackoffReason || 'Active') : 'Clear'}</span></div>
+                        <div className="detail-item"><label>Backoff</label><span>{candidate.RuntimeStats?.BackoffActive ? (candidate.RuntimeStats.BackoffReason || 'Active') : (candidate.RuntimeStats?.Recovering ? 'Recovering' : 'Clear')}</span></div>
                       </div>
                       {candidate.AdaptiveScore?.Components && (
                         <div className="code-block">

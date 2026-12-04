@@ -27,7 +27,18 @@ AdaptiveLoadBalancingSettings adaptiveSettings = new AdaptiveLoadBalancingSettin
 {
     SampleCount = 2,
     ExcludeBackoffEndpoints = true,
-    BackoffBreaksSessionAffinity = true
+    BackoffBreaksSessionAffinity = true,
+    GradualRecovery = true,
+    RecoveryMaxInFlight = 1
+};
+
+RetrySettings retrySettings = new RetrySettings
+{
+    Enabled = true,
+    MaxAttempts = 2,
+    RetryOnConnectionFailure = true,
+    RetryOnTimeout = false,
+    RetryOnStatusCodes = new List<int> { 429, 500, 502, 503, 504 }
 };
 
 using JsonDocument validation = await client.ValidateVirtualModelRunnerAsync(new
@@ -38,6 +49,7 @@ using JsonDocument validation = await client.ValidateVirtualModelRunnerAsync(new
     LoadBalancingMode = LoadBalancingMode.Adaptive.ToString(),
     ModelRunnerEndpointIds = new[] { "mre_fast", "mre_fallback" },
     AdaptiveLoadBalancing = adaptiveSettings,
+    Retry = retrySettings,
     EndpointGroupIds = new[] { "egp_primary" }
 });
 

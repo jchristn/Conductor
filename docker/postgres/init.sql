@@ -264,6 +264,7 @@ CREATE TABLE IF NOT EXISTS virtualmodelrunners (
     loadbalancingmode INTEGER NOT NULL DEFAULT 0,
     modelrunnerendpointids TEXT,
     adaptiveloadbalancing TEXT,
+    retrysettings TEXT,
     endpointgroups TEXT,
     endpointgroupids TEXT,
     modelconfigurationids TEXT,

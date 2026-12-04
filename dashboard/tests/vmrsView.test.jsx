@@ -82,6 +82,31 @@ describe('Virtual Model Runners view', () => {
     await waitFor(() => expect(document.querySelector('.modal-body form')).toBeNull());
   });
 
+  it('sends retry settings from the form in non-adaptive modes', async () => {
+    ctx.app.api.createVirtualModelRunner.mockImplementation(() => Promise.resolve({ Id: 'vmr_new' }));
+    renderView(<VirtualModelRunners />);
+    await screen.findByText('Chat VMR');
+    fireEvent.click(screen.getByRole('button', { name: 'Create VMR' }));
+    const form = formDialog();
+    await within(form).findByRole('option', { name: 'Alpha Corp (ten_alpha)' });
+    fireEvent.change(within(form).getByLabelText('Tenant'), { target: { value: 'ten_alpha' } });
+    typeInto(within(form).getByLabelText('Name'), 'Retry VMR');
+    typeInto(within(form).getByLabelText('Base Path'), '/v1.0/api/retry');
+    expect(within(form).getByLabelText('Max Attempts').value).toBe('2');
+    expect(within(form).getByLabelText('Retry Status Codes').value).toBe('429, 500, 502, 503, 504');
+    fireEvent.change(within(form).getByLabelText('Max Attempts'), { target: { value: '3' } });
+    fireEvent.change(within(form).getByLabelText('Retry Status Codes'), { target: { value: '429, 503' } });
+    fireEvent.click(within(form).getByLabelText('Retry on timeout'));
+    fireEvent.click(within(form).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(ctx.app.api.createVirtualModelRunner).toHaveBeenCalledTimes(1));
+    const payload = ctx.app.api.createVirtualModelRunner.mock.calls[0][0];
+    expect(payload.LoadBalancingMode).toBe('RoundRobin');
+    expect(payload.Retry).toEqual({
+      Enabled: true, MaxAttempts: 3, RetryOnConnectionFailure: true, RetryOnTimeout: true, RetryOnStatusCodes: [429, 503]
+    });
+    expect(payload.AdaptiveLoadBalancing).toMatchObject({ GradualRecovery: true, RecoveryMaxInFlight: 1 });
+  });
+
   it('rejects an unroutable base path without calling validate or create', async () => {
     renderView(<VirtualModelRunners />);
     await screen.findByText('Chat VMR');

@@ -1,6 +1,7 @@
 namespace Test.Shared.Server.Services
 {
     using System.Collections.Generic;
+    using System.Linq;
     using Conductor.Core.Models;
     using Conductor.Server.Services;
     using FluentAssertions;
@@ -118,6 +119,62 @@ namespace Test.Shared.Server.Services
             RoutingEndpointCandidate coldCandidate = decision.Candidates.Find(item => item.EndpointId == cold.Id);
             coldCandidate.AdaptiveScore.Should().NotBeNull();
             coldCandidate.AdaptiveScore.Components["success"].Should().Be(vmr.AdaptiveLoadBalancing.ColdStartScore);
+        }
+
+        public void SelectEndpoint_WithRecoveringCandidateAtTrialLimit_PrefersOtherEndpoint()
+        {
+            VirtualModelRunner vmr = CreateVmr();
+            ModelRunnerEndpoint recovering = CreateEndpoint("mre_recovering", "Recovering", 100);
+            ModelRunnerEndpoint healthy = CreateEndpoint("mre_healthy", "Healthy", 100);
+            EndpointRuntimeStatsService stats = CreateRecoveringStats(vmr, recovering);
+            RoutingDecision decision = CreateDecision(recovering, healthy);
+
+            ModelRunnerEndpoint selected = _Service.SelectEndpoint(vmr, CreateAvailability(recovering, healthy), stats, decision);
+
+            selected.Id.Should().Be(healthy.Id);
+            RoutingEndpointCandidate candidate = decision.Candidates.Find(item => item.EndpointId == recovering.Id);
+            candidate.Included.Should().BeFalse();
+            candidate.ExclusionReasonCode.Should().Be("EndpointRecovering");
+        }
+
+        public void SelectEndpoint_WithOnlyRecoveringCandidates_StillSelectsOne()
+        {
+            VirtualModelRunner vmr = CreateVmr();
+            ModelRunnerEndpoint recovering = CreateEndpoint("mre_only", "Only", 100);
+            EndpointRuntimeStatsService stats = CreateRecoveringStats(vmr, recovering);
+            RoutingDecision decision = CreateDecision(recovering);
+
+            ModelRunnerEndpoint selected = _Service.SelectEndpoint(vmr, CreateAvailability(recovering), stats, decision);
+
+            selected.Should().NotBeNull();
+            selected.Id.Should().Be(recovering.Id);
+            decision.Candidates.Single().Included.Should().BeTrue();
+        }
+
+        public void SelectEndpoint_WithGradualRecoveryOff_DoesNotHoldRecoveringCandidate()
+        {
+            VirtualModelRunner vmr = CreateVmr();
+            vmr.AdaptiveLoadBalancing.GradualRecovery = false;
+            ModelRunnerEndpoint recovering = CreateEndpoint("mre_unheld", "Unheld", 100);
+            ModelRunnerEndpoint healthy = CreateEndpoint("mre_other", "Other", 100);
+            EndpointRuntimeStatsService stats = CreateRecoveringStats(vmr, recovering);
+            RoutingDecision decision = CreateDecision(recovering, healthy);
+
+            _Service.SelectEndpoint(vmr, CreateAvailability(recovering, healthy), stats, decision);
+
+            decision.Candidates.Find(item => item.EndpointId == recovering.Id).ExclusionReasonCode.Should().NotBe("EndpointRecovering");
+        }
+
+        private static EndpointRuntimeStatsService CreateRecoveringStats(VirtualModelRunner vmr, ModelRunnerEndpoint endpoint)
+        {
+            // Back the endpoint off (base 1000 ms), let the backoff expire, then put one trial request in flight.
+            EndpointRuntimeStatsService stats = new EndpointRuntimeStatsService();
+            stats.RecordAdmission(vmr, endpoint);
+            stats.RecordFailure(vmr, endpoint, "Timeout", 50, vmr.AdaptiveLoadBalancing);
+            System.Threading.Thread.Sleep(1100);
+            stats.RecordAdmission(vmr, endpoint);
+            stats.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id).Recovering.Should().BeTrue();
+            return stats;
         }
 
         private static VirtualModelRunner CreateVmr()

@@ -452,6 +452,28 @@ namespace Test.Shared.Server.Integration
             read.BasePath.Should().Be("/test/vmr/");
             read.RequestHistoryEnabled.Should().BeTrue();
         }
+        public async Task VirtualModelRunner_RetrySettings_RoundTrip()
+        {
+            VirtualModelRunner vmr = new VirtualModelRunner
+            {
+                TenantId = _TestTenantId,
+                Name = "Retry VMR",
+                BasePath = $"/retry/{Guid.NewGuid():N}/",
+                Retry = new RetrySettings { MaxAttempts = 3, RetryOnTimeout = true, RetryOnStatusCodes = new List<int> { 502, 503 } }
+            };
+
+            VirtualModelRunner created = await _Database.VirtualModelRunner.CreateAsync(vmr);
+            VirtualModelRunner read = await _Database.VirtualModelRunner.ReadAsync(_TestTenantId, created.Id);
+            read.Retry.MaxAttempts.Should().Be(3);
+            read.Retry.RetryOnTimeout.Should().BeTrue();
+            read.Retry.RetryOnStatusCodes.Should().Equal(502, 503);
+
+            read.Retry.Enabled = false;
+            await _Database.VirtualModelRunner.UpdateAsync(read);
+            VirtualModelRunner updated = await _Database.VirtualModelRunner.ReadAsync(_TestTenantId, created.Id);
+            updated.Retry.Enabled.Should().BeFalse();
+            updated.Retry.MaxAttempts.Should().Be(3);
+        }
         public async Task VirtualModelRunner_ReadByBasePath_FindsVmr()
         {
             string uniquePath = $"/unique/{Guid.NewGuid():N}/";

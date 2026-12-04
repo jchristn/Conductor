@@ -360,39 +360,157 @@ namespace Conductor.Server.Controllers
                         "Waited " + analyticsCapture.EndpointLimiterWaitMs + " ms for a free slot on endpoint '" + endpoint.Name + "'.");
                 }
 
-                if (_RuntimeStatsService != null)
-                {
-                    _RuntimeStatsService.RecordAdmission(vmr, endpoint);
-                    runtimeStatsAdmitted = true;
-                }
+                // Same-request retry: an attempt that fails before any byte reaches the client is routed again, excluding
+                // every endpoint already tried, until it succeeds, no untried endpoint is available, or MaxAttempts is reached.
+                RetrySettings retrySettings = vmr.Retry ?? new RetrySettings();
+                int maxAttempts = (retrySettings.Enabled && IsRetryableRequest(urlContext)) ? retrySettings.MaxAttempts : 1;
+                List<string> attemptedEndpointIds = new List<string>();
+                int attempt = 1;
 
-                if (proxyActivity != null)
+                while (true)
                 {
-                    proxyActivity.SetTag(ConductorTelemetry.AttributeEndpointApiType, endpoint.ApiType.ToString());
-                }
+                    if (_RuntimeStatsService != null)
+                    {
+                        _RuntimeStatsService.RecordAdmission(vmr, endpoint);
+                        runtimeStatsAdmitted = true;
+                        runtimeStatsCompleted = false;
+                    }
 
-                string targetUrl = BuildTargetUrl(endpoint, routingResult.UrlContext);
-                analyticsCapture.UpstreamStartOffsetMs = (int)stopwatch.ElapsedMilliseconds;
-                using (HttpResponseMessage response = await ForwardRequestAsync(
-                    ctx,
-                    targetUrl,
-                    vmr,
-                    endpoint,
-                    routingResult.RequestBody,
-                    cancellationToken).ConfigureAwait(false))
-                {
-                    analyticsCapture.UpstreamHeadersOffsetMs = (int)stopwatch.ElapsedMilliseconds;
-                    await SendProxyResponse(
-                        ctx,
-                        response,
-                        vmr,
-                        routingResult,
-                        requestContext,
-                        historyDetail,
-                        stopwatch,
-                        analyticsCapture,
-                        () => runtimeStatsCompleted = true,
-                        cancellationToken).ConfigureAwait(false);
+                    if (proxyActivity != null)
+                    {
+                        proxyActivity.SetTag(ConductorTelemetry.AttributeEndpointApiType, endpoint.ApiType.ToString());
+                    }
+
+                    // Set before forwarding, so every outcome, including an exception from the last attempt, reports it.
+                    ApplyAttemptCount(ctx, routingResult.Decision, attempt);
+                    string targetUrl = BuildTargetUrl(endpoint, routingResult.UrlContext);
+                    analyticsCapture.UpstreamStartOffsetMs = (int)stopwatch.ElapsedMilliseconds;
+                    HttpResponseMessage response = null;
+                    Exception attemptFailure = null;
+                    try
+                    {
+                        response = await ForwardRequestAsync(
+                            ctx,
+                            targetUrl,
+                            vmr,
+                            endpoint,
+                            routingResult.RequestBody,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (UpstreamTimeoutException ex) when (attempt < maxAttempts && retrySettings.RetryOnTimeout)
+                    {
+                        attemptFailure = ex;
+                    }
+                    catch (HttpRequestException ex) when (attempt < maxAttempts && retrySettings.RetryOnConnectionFailure && !cancellationToken.IsCancellationRequested)
+                    {
+                        attemptFailure = ex;
+                    }
+
+                    string retryReason = null;
+                    if (attemptFailure != null)
+                    {
+                        retryReason = MapRuntimeErrorCode(attemptFailure);
+                    }
+                    else if (attempt < maxAttempts && IsRetryableResponse(response, retrySettings))
+                    {
+                        retryReason = "Upstream" + ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    }
+
+                    if (retryReason == null)
+                    {
+                        using (response)
+                        {
+                            analyticsCapture.UpstreamHeadersOffsetMs = (int)stopwatch.ElapsedMilliseconds;
+                            await SendProxyResponse(
+                                ctx,
+                                response,
+                                vmr,
+                                routingResult,
+                                requestContext,
+                                historyDetail,
+                                stopwatch,
+                                analyticsCapture,
+                                () => runtimeStatsCompleted = true,
+                                cancellationToken).ConfigureAwait(false);
+                        }
+
+                        break;
+                    }
+
+                    // The attempt failed in a retryable way: look for an endpoint not yet tried.
+                    attemptedEndpointIds.Add(endpoint.Id);
+                    AddTimelineStage(routingResult.Decision, "UpstreamAttempt", "Upstream Attempt " + attempt.ToString(System.Globalization.CultureInfo.InvariantCulture), "Failed",
+                        "Attempt " + attempt + " on endpoint '" + endpoint.Name + "' failed (" + retryReason + ").");
+
+                    RoutingExecutionResult retryRouting;
+                    try
+                    {
+                        retryRouting = await EvaluateRoutingAsync(vmr, urlContext, requestContext, cancellationToken, attemptedEndpointIds).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        response?.Dispose();
+                        throw;
+                    }
+
+                    bool retrySlotAcquired = IsRouted(retryRouting)
+                        && (_HealthCheckService == null || _HealthCheckService.TryIncrementInFlight(retryRouting.Endpoint.Id, retryRouting.Endpoint.MaxParallelRequests));
+
+                    if (!retrySlotAcquired)
+                    {
+                        // No other endpoint can take the request now: return the last attempt's failure unchanged. Its runtime
+                        // stats are recorded by the outer exception handlers or by SendProxyResponse, as for any failure.
+                        string noRetryMessage = IsRouted(retryRouting)
+                            ? "No retry: the next endpoint, '" + retryRouting.Endpoint.Name + "', has no free slot."
+                            : "No retry: " + (retryRouting?.Decision?.DenialReason ?? "no untried endpoint is available.");
+                        AddTimelineStage(routingResult.Decision, "Retry", "Retry", "NotRetried", noRetryMessage);
+                        if (attemptFailure != null)
+                        {
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(attemptFailure).Throw();
+                        }
+
+                        using (response)
+                        {
+                            analyticsCapture.UpstreamHeadersOffsetMs = (int)stopwatch.ElapsedMilliseconds;
+                            await SendProxyResponse(
+                                ctx,
+                                response,
+                                vmr,
+                                routingResult,
+                                requestContext,
+                                historyDetail,
+                                stopwatch,
+                                analyticsCapture,
+                                () => runtimeStatsCompleted = true,
+                                cancellationToken).ConfigureAwait(false);
+                        }
+
+                        break;
+                    }
+
+                    RecordFailedAttempt(vmr, endpoint, response, attemptFailure, retryReason, stopwatch, analyticsCapture);
+                    runtimeStatsCompleted = true;
+                    response?.Dispose();
+                    if (incrementedInFlight && _HealthCheckService != null)
+                    {
+                        _HealthCheckService.DecrementInFlight(endpoint.Id);
+                    }
+
+                    incrementedInFlight = _HealthCheckService != null;
+                    AddTimelineStage(retryRouting.Decision, "Retry", "Retry", "Rerouted",
+                        "Retrying on endpoint '" + retryRouting.Endpoint.Name + "' after attempt " + attempt + " failed (" + retryReason + ").");
+                    retryRouting.Decision.Timeline.InsertRange(0, routingResult.Decision.Timeline);
+                    routingResult = retryRouting;
+                    endpoint = retryRouting.Endpoint;
+                    attempt++;
+
+                    ConductorTelemetry.InferenceRetries.Add(1, new TagList
+                    {
+                        { ConductorTelemetry.TagApiFamily, ApiFamilyResolver.Resolve(requestContext.RequestType) },
+                        { ConductorTelemetry.TagVmr, vmr.Name },
+                        { "reason", retryReason }
+                    });
+                    Logging.Info(_Header + "retrying request on endpoint " + endpoint.Id + " (attempt " + attempt + " of " + maxAttempts + ") after " + retryReason);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -486,7 +604,7 @@ namespace Conductor.Server.Controllers
                         vmr,
                         endpoint,
                         MapRuntimeErrorCode(ex),
-                        stopwatch.Elapsed.TotalMilliseconds,
+                        GetUpstreamElapsedMs(stopwatch, analyticsCapture),
                         vmr.AdaptiveLoadBalancing);
                     runtimeStatsCompleted = true;
                 }
@@ -536,7 +654,7 @@ namespace Conductor.Server.Controllers
                         vmr,
                         endpoint,
                         MapRuntimeErrorCode(ex),
-                        stopwatch.Elapsed.TotalMilliseconds,
+                        GetUpstreamElapsedMs(stopwatch, analyticsCapture),
                         vmr.AdaptiveLoadBalancing);
                     runtimeStatsCompleted = true;
                 }
@@ -668,11 +786,16 @@ namespace Conductor.Server.Controllers
             }
         }
 
-        private async Task<RoutingExecutionResult> EvaluateRoutingAsync(VirtualModelRunner vmr, UrlContext urlContext, RequestContext requestContext, CancellationToken cancellationToken)
+        private async Task<RoutingExecutionResult> EvaluateRoutingAsync(
+            VirtualModelRunner vmr,
+            UrlContext urlContext,
+            RequestContext requestContext,
+            CancellationToken cancellationToken,
+            ICollection<string> excludedEndpointIds = null)
         {
             using (Activity routingActivity = ConductorTelemetry.RoutingSource.StartActivity("routing.evaluate", ActivityKind.Internal))
             {
-                RoutingExecutionResult result = await _RoutingDecisionService.EvaluateAsync(vmr, urlContext, requestContext, true, cancellationToken).ConfigureAwait(false);
+                RoutingExecutionResult result = await _RoutingDecisionService.EvaluateAsync(vmr, urlContext, requestContext, true, cancellationToken, excludedEndpointIds).ConfigureAwait(false);
                 if (routingActivity != null)
                 {
                     bool routed = IsRouted(result);
@@ -683,6 +806,94 @@ namespace Conductor.Server.Controllers
 
                 return result;
             }
+        }
+
+        private static bool IsRetryableRequest(UrlContext urlContext)
+        {
+            // Only classified request types whose repetition has no lasting side effect are retried. Model management
+            // (pull, delete) and unclassified passthrough requests are never retried.
+            if (urlContext == null || urlContext.IsModelManagementRequest) return false;
+            return urlContext.IsCompletionsRequest
+                || urlContext.IsEmbeddingsRequest
+                || urlContext.IsDecisionRequest
+                || urlContext.IsModelListingRequest
+                || urlContext.IsTokenCountRequest;
+        }
+
+        private static bool IsRetryableResponse(HttpResponseMessage response, RetrySettings settings)
+        {
+            if (response == null || settings == null) return false;
+            if (!settings.IsRetryableStatusCode((int)response.StatusCode)) return false;
+
+            // Anthropic (and some other providers) say explicitly when a retry cannot help.
+            if (response.Headers.TryGetValues("x-should-retry", out IEnumerable<string> values))
+            {
+                foreach (string value in values)
+                {
+                    if (String.Equals(value?.Trim(), "false", StringComparison.OrdinalIgnoreCase)) return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void ApplyAttemptCount(HttpContextBase ctx, RoutingDecision decision, int attempt)
+        {
+            if (decision != null) decision.AttemptCount = attempt;
+            if (attempt > 1 && String.IsNullOrEmpty(ctx.Response.Headers.Get(ConductorConstants.HeaderAttemptCount)))
+            {
+                ctx.Response.Headers.Add(ConductorConstants.HeaderAttemptCount, attempt.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        private void RecordFailedAttempt(
+            VirtualModelRunner vmr,
+            ModelRunnerEndpoint endpoint,
+            HttpResponseMessage response,
+            Exception failure,
+            string retryReason,
+            Stopwatch stopwatch,
+            RequestAnalyticsCapture analyticsCapture)
+        {
+            Logging.Warn(_Header + "attempt on endpoint " + endpoint.Id + " failed (" + retryReason + "); retrying on another endpoint");
+            if (_RuntimeStatsService == null) return;
+
+            double upstreamElapsedMs = GetUpstreamElapsedMs(stopwatch, analyticsCapture);
+            if (failure != null)
+            {
+                _RuntimeStatsService.RecordFailure(vmr, endpoint, MapRuntimeErrorCode(failure), upstreamElapsedMs, vmr.AdaptiveLoadBalancing);
+            }
+            else if (response != null)
+            {
+                _RuntimeStatsService.RecordCompletion(
+                    vmr,
+                    endpoint,
+                    (int)response.StatusCode,
+                    upstreamElapsedMs,
+                    null,
+                    vmr.AdaptiveLoadBalancing,
+                    response.Headers,
+                    response.Content?.Headers);
+            }
+        }
+
+        private static double GetUpstreamElapsedMs(Stopwatch stopwatch, RequestAnalyticsCapture analyticsCapture)
+        {
+            // Measured from when the request was sent upstream, so Conductor's own QoS and slot waits are not charged
+            // to the endpoint.
+            int upstreamStartMs = analyticsCapture?.UpstreamStartOffsetMs ?? 0;
+            return Math.Max(0, stopwatch.Elapsed.TotalMilliseconds - upstreamStartMs);
+        }
+
+        private static bool IsTokenStream(HttpResponseMessage response)
+        {
+            // Only true token streams measure time to first token. A non-streaming response, even one sent with chunked
+            // transfer encoding, delivers its first byte only after generation ends.
+            string contentType = response?.Content?.Headers?.ContentType?.MediaType;
+            if (String.IsNullOrEmpty(contentType)) return false;
+            return contentType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase)
+                || contentType.Equals("application/x-ndjson", StringComparison.OrdinalIgnoreCase)
+                || contentType.Equals("application/stream+json", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsRouted(RoutingExecutionResult result)
@@ -1087,13 +1298,18 @@ namespace Conductor.Server.Controllers
 
             if (_RuntimeStatsService != null && vmr != null && endpoint != null)
             {
-                int? effectiveFirstTokenTimeMs = firstTokenTimeMs ?? analyticsCapture?.UpstreamHeadersOffsetMs;
+                // Runtime stats judge the endpoint, so both values are measured from when the request was sent upstream,
+                // and time to first token is recorded only for token streams.
+                int upstreamStartMs = analyticsCapture?.UpstreamStartOffsetMs ?? 0;
+                int? upstreamFirstTokenMs = (isStreaming && firstTokenTimeMs.HasValue && IsTokenStream(response))
+                    ? Math.Max(0, firstTokenTimeMs.Value - upstreamStartMs)
+                    : (int?)null;
                 _RuntimeStatsService.RecordCompletion(
                     vmr,
                     endpoint,
                     (int)response.StatusCode,
-                    stopwatch.Elapsed.TotalMilliseconds,
-                    effectiveFirstTokenTimeMs,
+                    GetUpstreamElapsedMs(stopwatch, analyticsCapture),
+                    upstreamFirstTokenMs,
                     vmr.AdaptiveLoadBalancing,
                     response.Headers,
                     response.Content?.Headers);

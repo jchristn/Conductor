@@ -255,6 +255,98 @@ namespace Test.Shared.Server.Services
             snapshot.Pending.Should().Be(0);
         }
 
+        public void BackoffExpiry_ReportsRecoveringUntilNextSuccess()
+        {
+            EndpointRuntimeStatsService service = new EndpointRuntimeStatsService();
+            VirtualModelRunner vmr = CreateVmr();
+            ModelRunnerEndpoint endpoint = CreateEndpoint("mre_recovering", "Recovering");
+            AdaptiveLoadBalancingSettings settings = CreateSettings();
+
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordFailure(vmr, endpoint, "Timeout", 50, settings);
+            EndpointRuntimeStatsSnapshot during = service.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id);
+            during.BackoffActive.Should().BeTrue();
+            during.Recovering.Should().BeFalse();
+
+            System.Threading.Thread.Sleep(1100);
+            EndpointRuntimeStatsSnapshot after = service.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id);
+            after.BackoffActive.Should().BeFalse();
+            after.Recovering.Should().BeTrue();
+
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordCompletion(vmr, endpoint, 200, 40, null, settings);
+            service.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id).Recovering.Should().BeFalse();
+        }
+
+        public void FailureWhileRecovering_BacksOffImmediately()
+        {
+            EndpointRuntimeStatsService service = new EndpointRuntimeStatsService();
+            VirtualModelRunner vmr = CreateVmr();
+            ModelRunnerEndpoint endpoint = CreateEndpoint("mre_relapse", "Relapse");
+            AdaptiveLoadBalancingSettings settings = CreateSettings();
+            settings.FailureThreshold = 5;
+
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordFailure(vmr, endpoint, "Timeout", 50, settings);
+            System.Threading.Thread.Sleep(1100);
+
+            // A single 5xx is below the failure threshold, but a recovering endpoint goes straight back into backoff.
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordCompletion(vmr, endpoint, 500, 40, null, settings);
+            EndpointRuntimeStatsSnapshot snapshot = service.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id);
+            snapshot.BackoffActive.Should().BeTrue();
+            snapshot.BackoffReason.Should().Be("Upstream5xx");
+        }
+
+        public void FailureWhileRecovering_WithGradualRecoveryOff_UsesThreshold()
+        {
+            EndpointRuntimeStatsService service = new EndpointRuntimeStatsService();
+            VirtualModelRunner vmr = CreateVmr();
+            ModelRunnerEndpoint endpoint = CreateEndpoint("mre_threshold", "Threshold");
+            AdaptiveLoadBalancingSettings settings = CreateSettings();
+            settings.FailureThreshold = 5;
+            settings.GradualRecovery = false;
+
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordFailure(vmr, endpoint, "Timeout", 50, settings);
+            System.Threading.Thread.Sleep(1100);
+
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordCompletion(vmr, endpoint, 500, 40, null, settings);
+            service.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id).BackoffActive.Should().BeFalse();
+        }
+
+        public void ClearBackoff_EndsRecovery()
+        {
+            EndpointRuntimeStatsService service = new EndpointRuntimeStatsService();
+            VirtualModelRunner vmr = CreateVmr();
+            ModelRunnerEndpoint endpoint = CreateEndpoint("mre_cleared", "Cleared");
+
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordFailure(vmr, endpoint, "Timeout", 50, CreateSettings());
+            service.ClearBackoff(vmr.TenantId, vmr.Id, endpoint.Id);
+
+            EndpointRuntimeStatsSnapshot snapshot = service.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id);
+            snapshot.BackoffActive.Should().BeFalse();
+            snapshot.Recovering.Should().BeFalse();
+        }
+
+        public void RecordCompletion_WithNullFirstToken_LeavesTtftUnchanged()
+        {
+            EndpointRuntimeStatsService service = new EndpointRuntimeStatsService();
+            VirtualModelRunner vmr = CreateVmr();
+            ModelRunnerEndpoint endpoint = CreateEndpoint("mre_ttft", "Ttft");
+
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordCompletion(vmr, endpoint, 200, 100, 20, CreateSettings());
+            service.RecordAdmission(vmr, endpoint);
+            service.RecordCompletion(vmr, endpoint, 200, 9000, null, CreateSettings());
+
+            EndpointRuntimeStatsSnapshot snapshot = service.GetSnapshot(vmr.TenantId, vmr.Id, endpoint.Id);
+            snapshot.TimeToFirstTokenEwmaMs.Should().BeApproximately(20, 0.0001);
+            snapshot.LatencyEwmaMs.Should().BeApproximately(4550, 0.0001);
+        }
+
         private static VirtualModelRunner CreateVmr()
         {
             return new VirtualModelRunner

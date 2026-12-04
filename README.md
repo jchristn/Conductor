@@ -20,7 +20,8 @@ Conductor is a platform for managing models, model runners, model configurations
 - **VMR Reservations**: Schedule exclusive access windows for selected users or credentials while preserving normal on-demand access outside the window
 - **Configuration Pinning**: Automatically inject model parameters into requests (like OllamaFlow)
 - **Session Affinity**: Pin clients to specific backend endpoints based on IP address, API key, or custom headers to minimize context drops and model swapping
-- **Load Balancing**: Round-robin, random, or first-available endpoint selection with weighted distribution and optional session affinity
+- **Load Balancing**: Round-robin, random, first-available, least-recently-used, or adaptive endpoint selection with weighted distribution and optional session affinity. Adaptive mode scores endpoints on recent success, latency, time to first token, and pending work, backs off failing endpoints, and returns them to full traffic gradually
+- **Retries**: A request that fails before any byte reaches the client (connection failure or a configured status such as `503`) is retried on an endpoint not yet tried, in every load-balancing mode
 - **Health Checking**: Automatic background health monitoring of endpoints with configurable thresholds, shared probes for duplicate health URLs, `GET`, `HEAD`, or `POST` probes with a request body, and a per-endpoint switch to turn probes off
 - **RigMonitor Telemetry**: Optionally enrich endpoint health with cached host CPU, memory, disk, network, GPU, and Ollama telemetry from RigMonitor sidecars
 - **Policy-Based Routing**: Create first-class load-balancing policies that filter or rank endpoints using health, capacity, and RigMonitor metrics
@@ -466,6 +467,12 @@ Policies combine:
 Built-in VMR `LoadBalancingMode` values are `RoundRobin`, `Random`, `FirstAvailable`, `LeastRecentlyUsed`, and `Adaptive`. `LeastRecentlyUsed` selects the eligible endpoint with the oldest route-scoped assignment history and uses endpoint order as the deterministic tie-breaker for endpoints with no history. `Adaptive` samples eligible endpoints and scores them with runtime success, latency, time-to-first-token, pending-work, and configured endpoint-weight signals.
 
 Adaptive routing is opt-in per VMR. Operators can configure adaptive scoring weights, cold-start behavior, transient backoff windows, and reusable endpoint groups with priorities or traffic weights. Endpoint groups are tenant-scoped resources managed through `/v1.0/endpointgroups` and attached to VMRs by `EndpointGroupIds`. Runtime stats are in-memory operational state, not durable configuration; they can be inspected with `GET /v1.0/virtualmodelrunners/{id}/runtime-stats`, reset with `POST /v1.0/virtualmodelrunners/{id}/runtime-stats/reset`, and cleared for transient backoff with `POST /v1.0/virtualmodelrunners/{id}/runtime-backoff/clear`.
+
+Runtime statistics measure each endpoint from the moment Conductor sends it the request, so time a request spends in Conductor's QoS queue or waiting for an endpoint slot is not charged to the endpoint. Time to first token is recorded only for token streams (server-sent events or NDJSON). A non-streaming response delivers its first byte only after generation ends, so it would measure output length rather than responsiveness.
+
+With `GradualRecovery` (default `true`), an endpoint whose backoff has expired is *recovering* until it succeeds again. Adaptive selection sends it at most `RecoveryMaxInFlight` (default `1`) concurrent requests and prefers other endpoints. Its first success returns it to full traffic, and its first failure starts a new, longer backoff immediately, without waiting for `FailureThreshold`. When every remaining endpoint is recovering, they stay eligible, so a single-endpoint VMR never rejects requests because of it. Runtime stats report `Recovering`, and policies can filter on `runtime.recovering`.
+
+Independently of the load-balancing mode, a VMR's `Retry` settings (enabled by default, two attempts) retry a request that fails before any byte reaches the client on an endpoint not yet tried. Connection failures and `429`, `500`, `502`, `503`, and `504` responses are retried by default; timeouts are not, because a timeout is often a cold model load. Model management and unclassified requests are never retried. See [Retries](./REST_API.md#retries).
 
 Example policy payload:
 
@@ -1250,7 +1257,7 @@ Conductor is instrumented with [OpenTelemetry](https://opentelemetry.io/). Metri
 | Subsystem | Metrics (Prometheus names) | Traces |
 | --- | --- | --- |
 | HTTP server | `conductor_http_server_request_duration_seconds`, `conductor_http_server_active_requests` | None |
-| Inference proxy | `conductor_inference_requests_total`, `conductor_inference_request_duration_seconds`, `conductor_inference_first_token_duration_seconds`, `conductor_inference_upstream_errors_total`, `conductor_decision_question_count` | `inference.proxy`, `inference.forward` |
+| Inference proxy | `conductor_inference_requests_total`, `conductor_inference_request_duration_seconds`, `conductor_inference_first_token_duration_seconds`, `conductor_inference_upstream_errors_total`, `conductor_inference_retries_total`, `conductor_decision_question_count` | `inference.proxy`, `inference.forward` |
 | Routing / load balancing | `conductor_routing_decisions_total`, `conductor_routing_decision_duration_seconds`, `conductor_routing_denials_total` | `routing.evaluate` |
 | Model load | `conductor_model_load_requests_total`, `conductor_model_load_request_duration_seconds`, `conductor_model_load_endpoint_attempts_total` | None |
 | Database | `conductor_db_client_operations_total`, `conductor_db_client_operation_duration_seconds`, `conductor_db_client_errors_total` | `db <operation>` |

@@ -35,7 +35,7 @@ namespace Conductor.Core.Database.PostgreSql.Implementations
             vmr.CreatedUtc = DateTime.UtcNow;
             vmr.LastUpdateUtc = DateTime.UtcNow;
 
-            string query = "INSERT INTO virtualmodelrunners (id, tenantid, name, hostname, basepath, apitype, loadbalancingmode, loadbalancingpolicyid, modelaccesspolicyid, qosprofileid, modelrunnerendpointids, adaptiveloadbalancing, keepwarm, endpointgroups, endpointgroupids, modelconfigurationids, modeldefinitionids, modelconfigurationmappings, timeoutms, allowembeddings, allowcompletions, allowmodelmanagement, allowdecisions, strictmode, sessionaffinitymode, sessionaffinityheader, sessiontimeoutms, sessionmaxentries, requesthistoryenabled, active, createdutc, lastupdateutc, labels, tags, metadata) " +
+            string query = "INSERT INTO virtualmodelrunners (id, tenantid, name, hostname, basepath, apitype, loadbalancingmode, loadbalancingpolicyid, modelaccesspolicyid, qosprofileid, modelrunnerendpointids, adaptiveloadbalancing, keepwarm, retrysettings, endpointgroups, endpointgroupids, modelconfigurationids, modeldefinitionids, modelconfigurationmappings, timeoutms, allowembeddings, allowcompletions, allowmodelmanagement, allowdecisions, strictmode, sessionaffinitymode, sessionaffinityheader, sessiontimeoutms, sessionmaxentries, requesthistoryenabled, active, createdutc, lastupdateutc, labels, tags, metadata) " +
                            "VALUES ('" + _Driver.Sanitize(vmr.Id) + "', " +
                            "'" + _Driver.Sanitize(vmr.TenantId) + "', " +
                            "'" + _Driver.Sanitize(vmr.Name) + "', " +
@@ -49,6 +49,7 @@ namespace Conductor.Core.Database.PostgreSql.Implementations
                            _Driver.FormatNullableString(vmr.ModelRunnerEndpointIdsJson) + ", " +
                            _Driver.FormatNullableString(vmr.AdaptiveLoadBalancingJson) + ", " +
                            _Driver.FormatNullableString(vmr.KeepWarmJson) + ", " +
+                           _Driver.FormatNullableString(vmr.RetryJson) + ", " +
                            _Driver.FormatNullableString(vmr.EndpointGroupsJson) + ", " +
                            _Driver.FormatNullableString(vmr.EndpointGroupIdsJson) + ", " +
                            _Driver.FormatNullableString(vmr.ModelConfigurationIdsJson) + ", " +
@@ -144,6 +145,7 @@ namespace Conductor.Core.Database.PostgreSql.Implementations
                            "modelrunnerendpointids = " + _Driver.FormatNullableString(vmr.ModelRunnerEndpointIdsJson) + ", " +
                            "adaptiveloadbalancing = " + _Driver.FormatNullableString(vmr.AdaptiveLoadBalancingJson) + ", " +
                            "keepwarm = " + _Driver.FormatNullableString(vmr.KeepWarmJson) + ", " +
+                           "retrysettings = " + _Driver.FormatNullableString(vmr.RetryJson) + ", " +
                            "endpointgroups = " + _Driver.FormatNullableString(vmr.EndpointGroupsJson) + ", " +
                            "endpointgroupids = " + _Driver.FormatNullableString(vmr.EndpointGroupIdsJson) + ", " +
                            "modelconfigurationids = " + _Driver.FormatNullableString(vmr.ModelConfigurationIdsJson) + ", " +

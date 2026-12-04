@@ -70,6 +70,42 @@ namespace Test.Shared.Server.Services
             result.Errors.Should().Contain(item => item.Code == "AdaptiveScoreWeightsEmpty");
         }
 
+        public async Task ValidateVirtualModelRunner_WithInvalidRetryStatusCode_ReturnsError()
+        {
+            VirtualModelRunner vmr = CreateBaseVmr("invalid-retry");
+            vmr.Retry = new RetrySettings { RetryOnStatusCodes = new List<int> { 200, 503, 700 } };
+
+            ResourceValidationResult result = await _Service.ValidateVirtualModelRunnerAsync(TestTenantId, vmr).ConfigureAwait(false);
+
+            result.IsValid.Should().BeFalse();
+            result.Errors.Should().Contain(item => item.Code == "RetryStatusCodeInvalid" && item.Message.Contains("200") && item.Message.Contains("700"));
+        }
+
+        public async Task ValidateVirtualModelRunner_WithRetryWithoutTriggers_ReturnsWarning()
+        {
+            VirtualModelRunner vmr = CreateBaseVmr("retry-no-triggers");
+            vmr.Retry = new RetrySettings
+            {
+                RetryOnStatusCodes = new List<int>(),
+                RetryOnConnectionFailure = false,
+                RetryOnTimeout = false
+            };
+
+            ResourceValidationResult result = await _Service.ValidateVirtualModelRunnerAsync(TestTenantId, vmr).ConfigureAwait(false);
+
+            result.Warnings.Should().Contain(item => item.Code == "RetryHasNoTriggers");
+        }
+
+        public async Task ValidateVirtualModelRunner_WithDefaultRetry_HasNoRetryFindings()
+        {
+            VirtualModelRunner vmr = CreateBaseVmr("default-retry");
+
+            ResourceValidationResult result = await _Service.ValidateVirtualModelRunnerAsync(TestTenantId, vmr).ConfigureAwait(false);
+
+            result.Errors.Should().NotContain(item => item.Code.StartsWith("Retry"));
+            result.Warnings.Should().NotContain(item => item.Code.StartsWith("Retry"));
+        }
+
         public async Task ValidateVirtualModelRunner_WithInvalidEndpointGroups_ReturnsGroupErrorsAndWarnings()
         {
             ModelRunnerEndpoint endpoint = await CreateEndpointAsync("Grouped Endpoint", "grouped.local").ConfigureAwait(false);

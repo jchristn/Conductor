@@ -64,6 +64,12 @@ namespace Conductor.Core
         /// </summary>
         public static string HeaderErrorCode = "X-Conductor-Error-Code";
 
+        /// <summary>
+        /// Response header carrying the number of upstream attempts made for the request. Sent only when the request was
+        /// retried on another endpoint, so its value is always 2 or more.
+        /// </summary>
+        public static string HeaderAttemptCount = "X-Conductor-Attempt-Count";
+
         #endregion
 
         #region Proxy-Request-Headers

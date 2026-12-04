@@ -100,6 +100,10 @@ namespace Conductor.Server.Services
                     result.Success = true;
                     result.Value = new LoadBalancingPolicyMetricValue { Type = LoadBalancingMetricValueTypeEnum.Boolean, Boolean = runtimeStats?.BackoffActive ?? false };
                     return result;
+                case "runtime.recovering":
+                    result.Success = true;
+                    result.Value = new LoadBalancingPolicyMetricValue { Type = LoadBalancingMetricValueTypeEnum.Boolean, Boolean = runtimeStats?.Recovering ?? false };
+                    return result;
                 case "runtime.backoffRemainingMs":
                     result.Success = true;
                     result.Value = new LoadBalancingPolicyMetricValue

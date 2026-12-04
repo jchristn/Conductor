@@ -81,6 +81,45 @@ namespace Test.Shared.Server.Services
             pinnedEndpointId.Should().BeNull();
         }
 
+        public async Task Evaluate_WithExcludedEndpoint_SelectsAnotherAndRecordsExclusion()
+        {
+            ModelRunnerEndpoint tried = await CreateEndpointAsync("Tried Endpoint", "tried.local", EndpointServiceStateEnum.Normal).ConfigureAwait(false);
+            ModelRunnerEndpoint untried = await CreateEndpointAsync("Untried Endpoint", "untried.local", EndpointServiceStateEnum.Normal).ConfigureAwait(false);
+            VirtualModelRunner vmr = await CreateVmrAsync(new List<string> { tried.Id, untried.Id }, SessionAffinityModeEnum.None).ConfigureAwait(false);
+
+            RoutingDecision decision = await EvaluateDecisionAsync(vmr, "203.0.113.70", excludedEndpointIds: new List<string> { tried.Id }).ConfigureAwait(false);
+
+            decision.Success.Should().BeTrue();
+            decision.SelectedEndpointId.Should().Be(untried.Id);
+            decision.Candidates.Should().ContainSingle(item => item.EndpointId == tried.Id && item.ExclusionReasonCode == "EndpointAlreadyAttempted");
+        }
+
+        public async Task Evaluate_WithEveryEndpointExcluded_DeniesWithNoUntriedEndpoint()
+        {
+            ModelRunnerEndpoint only = await CreateEndpointAsync("Only Endpoint", "only.local", EndpointServiceStateEnum.Normal).ConfigureAwait(false);
+            VirtualModelRunner vmr = await CreateVmrAsync(new List<string> { only.Id }, SessionAffinityModeEnum.None).ConfigureAwait(false);
+
+            RoutingDecision decision = await EvaluateDecisionAsync(vmr, "203.0.113.71", excludedEndpointIds: new List<string> { only.Id }).ConfigureAwait(false);
+
+            decision.Success.Should().BeFalse();
+            decision.DenialReasonCode.Should().Be("NoUntriedEndpointAvailable");
+        }
+
+        public async Task Evaluate_WithPinnedEndpointExcluded_BypassesPinWithoutRemovingIt()
+        {
+            ModelRunnerEndpoint pinned = await CreateEndpointAsync("Pinned Tried Endpoint", "pinned-tried.local", EndpointServiceStateEnum.Normal).ConfigureAwait(false);
+            ModelRunnerEndpoint other = await CreateEndpointAsync("Other Endpoint", "other.local", EndpointServiceStateEnum.Normal).ConfigureAwait(false);
+            VirtualModelRunner vmr = await CreateVmrAsync(new List<string> { pinned.Id, other.Id }, SessionAffinityModeEnum.SourceIP).ConfigureAwait(false);
+            _SessionAffinityService.SetPinnedEndpoint(vmr.Id, "203.0.113.72", pinned.Id, vmr.SessionTimeoutMs, vmr.SessionMaxEntries);
+
+            RoutingDecision decision = await EvaluateDecisionAsync(vmr, "203.0.113.72", excludedEndpointIds: new List<string> { pinned.Id }).ConfigureAwait(false);
+
+            decision.SelectedEndpointId.Should().Be(other.Id);
+            decision.SessionAffinityOutcome.Should().Be("RetryBypassed");
+            _SessionAffinityService.TryGetPinnedEndpoint(vmr.Id, "203.0.113.72", out string pinnedEndpointId).Should().BeTrue();
+            pinnedEndpointId.Should().Be(pinned.Id);
+        }
+
         public async Task Evaluate_WithLeastRecentlyUsedMode_RotatesThroughEligibleEndpointsByRoute()
         {
             ModelRunnerEndpoint first = await CreateEndpointAsync("LRU First Endpoint", "lru-first.local", EndpointServiceStateEnum.Normal).ConfigureAwait(false);
@@ -860,7 +899,8 @@ namespace Test.Shared.Server.Services
             string modelName = "llama3.2:latest",
             string routeSuffix = "/api/chat",
             string method = "POST",
-            string body = null)
+            string body = null,
+            ICollection<string> excludedEndpointIds = null)
         {
             string fullPath = vmr.BasePath.TrimEnd('/') + routeSuffix;
             UrlContext urlContext = UrlContext.Parse(fullPath, method);
@@ -875,7 +915,7 @@ namespace Test.Shared.Server.Services
                 Data = body != null ? Encoding.UTF8.GetBytes(body) : Encoding.UTF8.GetBytes("{\"model\":\"" + modelName + "\"}")
             };
 
-            RoutingExecutionResult result = await _Service.EvaluateAsync(vmr, urlContext, requestContext, false).ConfigureAwait(false);
+            RoutingExecutionResult result = await _Service.EvaluateAsync(vmr, urlContext, requestContext, false, default, excludedEndpointIds).ConfigureAwait(false);
             return result.Decision;
         }
 

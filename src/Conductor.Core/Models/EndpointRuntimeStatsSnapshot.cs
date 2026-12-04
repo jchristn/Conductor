@@ -93,6 +93,13 @@ namespace Conductor.Core.Models
         public DateTime? BackoffUntilUtc { get; set; } = null;
 
         /// <summary>
+        /// Whether the endpoint is recovering: transient backoff has expired, but the endpoint has not succeeded since the
+        /// failure that started it. With gradual recovery enabled, adaptive selection limits a recovering endpoint's
+        /// concurrent requests, and its next failure starts a new backoff immediately. Default: false.
+        /// </summary>
+        public bool Recovering { get; set; } = false;
+
+        /// <summary>
         /// Last endpoint selection UTC.
         /// </summary>
         public DateTime? LastSelectedUtc { get; set; } = null;

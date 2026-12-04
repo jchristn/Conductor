@@ -34,7 +34,9 @@ namespace Conductor.Server.Services
             }
 
             AdaptiveLoadBalancingSettings settings = vmr.AdaptiveLoadBalancing ?? new AdaptiveLoadBalancingSettings();
+            bool gradualRecovery = settings.GradualRecovery && settings.ExcludeBackoffEndpoints;
             List<ScoredAvailability> eligible = new List<ScoredAvailability>();
+            List<ScoredAvailability> recoveryHeld = new List<ScoredAvailability>();
             foreach (EndpointAvailability availability in availableEndpoints)
             {
                 if (availability?.Endpoint == null)
@@ -55,11 +57,33 @@ namespace Conductor.Server.Services
                     continue;
                 }
 
-                eligible.Add(new ScoredAvailability
+                ScoredAvailability scored = new ScoredAvailability
                 {
                     Availability = availability,
                     Snapshot = snapshot
-                });
+                };
+
+                // A recovering endpoint takes a limited number of trial requests until it succeeds again.
+                if (gradualRecovery && snapshot != null && snapshot.Recovering && snapshot.InFlight >= settings.RecoveryMaxInFlight)
+                {
+                    MarkRecoveryHeld(candidate, snapshot, settings.RecoveryMaxInFlight);
+                    recoveryHeld.Add(scored);
+                    continue;
+                }
+
+                eligible.Add(scored);
+            }
+
+            if (eligible.Count < 1 && recoveryHeld.Count > 0)
+            {
+                // Every remaining endpoint is recovering and at its trial limit. Use them anyway rather than reject the
+                // request: limiting recovery traffic only makes sense while another endpoint can take the load.
+                foreach (ScoredAvailability item in recoveryHeld)
+                {
+                    MarkRecoveryFallback(FindCandidate(decision, item.Availability.Endpoint.Id));
+                }
+
+                eligible.AddRange(recoveryHeld);
             }
 
             if (eligible.Count < 1)
@@ -194,6 +218,51 @@ namespace Conductor.Server.Services
                     { "BackoffReason", snapshot.BackoffReason ?? String.Empty },
                     { "BackoffUntilUtc", snapshot.BackoffUntilUtc.HasValue ? snapshot.BackoffUntilUtc.Value.ToString("O", CultureInfo.InvariantCulture) : String.Empty }
                 }
+            });
+        }
+
+        private static void MarkRecoveryHeld(RoutingEndpointCandidate candidate, EndpointRuntimeStatsSnapshot snapshot, int maxInFlight)
+        {
+            if (candidate == null)
+            {
+                return;
+            }
+
+            candidate.Included = false;
+            candidate.RuntimeStats = snapshot;
+            candidate.ExclusionReasonCode = "EndpointRecovering";
+            candidate.ExclusionReason = "The endpoint is recovering from transient backoff and already has its maximum of "
+                + maxInFlight.ToString(CultureInfo.InvariantCulture) + " trial request(s) in flight.";
+            candidate.Evidence.Add(new RoutingDecisionStage
+            {
+                Code = "GradualRecovery",
+                Title = "Gradual Recovery",
+                Outcome = "Held",
+                Message = candidate.ExclusionReason,
+                Attributes = new Dictionary<string, string>(StringComparer.InvariantCultureIgnoreCase)
+                {
+                    { "InFlight", snapshot.InFlight.ToString(CultureInfo.InvariantCulture) },
+                    { "RecoveryMaxInFlight", maxInFlight.ToString(CultureInfo.InvariantCulture) }
+                }
+            });
+        }
+
+        private static void MarkRecoveryFallback(RoutingEndpointCandidate candidate)
+        {
+            if (candidate == null)
+            {
+                return;
+            }
+
+            candidate.Included = true;
+            candidate.ExclusionReasonCode = null;
+            candidate.ExclusionReason = null;
+            candidate.Evidence.Add(new RoutingDecisionStage
+            {
+                Code = "GradualRecovery",
+                Title = "Gradual Recovery",
+                Outcome = "Fallback",
+                Message = "Every remaining endpoint is recovering and at its trial limit, so recovering endpoints remain eligible."
             });
         }
 

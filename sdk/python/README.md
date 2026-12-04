@@ -167,6 +167,15 @@ client.validate_virtual_model_runner({
         "SampleCount": 2,
         "ExcludeBackoffEndpoints": True,
         "BackoffBreaksSessionAffinity": True,
+        "GradualRecovery": True,
+        "RecoveryMaxInFlight": 1,
+    },
+    "Retry": {
+        "Enabled": True,
+        "MaxAttempts": 2,
+        "RetryOnConnectionFailure": True,
+        "RetryOnTimeout": False,
+        "RetryOnStatusCodes": [429, 500, 502, 503, 504],
     },
     "EndpointGroupIds": [endpoint_group["Id"]],
 })

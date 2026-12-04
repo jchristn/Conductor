@@ -154,7 +154,16 @@ await client.validateVirtualModelRunner({
   AdaptiveLoadBalancing: {
     SampleCount: 2,
     ExcludeBackoffEndpoints: true,
-    BackoffBreaksSessionAffinity: true
+    BackoffBreaksSessionAffinity: true,
+    GradualRecovery: true,
+    RecoveryMaxInFlight: 1
+  },
+  Retry: {
+    Enabled: true,
+    MaxAttempts: 2,
+    RetryOnConnectionFailure: true,
+    RetryOnTimeout: false,
+    RetryOnStatusCodes: [429, 500, 502, 503, 504]
   },
   EndpointGroupIds: [endpointGroup.Id]
 });

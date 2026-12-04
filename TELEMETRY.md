@@ -145,6 +145,7 @@ Scope `Conductor.Inference`. Covers the proxy path for every VMR type (Ollama, O
 | `conductor_inference_request_duration_seconds` | histogram | s | `api_family`, `vmr`, `http_status_code`, `streaming` | End-to-end proxied request duration. |
 | `conductor_inference_first_token_duration_seconds` | histogram | s | same | Time to first token / first response byte (streaming). |
 | `conductor_inference_upstream_errors_total` | counter | none | `api_family`, `vmr`, `exception_type` | Upstream call failures. |
+| `conductor_inference_retries_total` | counter | none | `api_family`, `vmr`, `reason` | Failed attempts retried on another endpoint. `reason` is `ConnectionFailure`, `Timeout`, or `Upstream` plus the status code, for example `Upstream503`. |
 | `conductor_decision_question_count` | histogram | `{question}` | `vmr` | Number of questions in each proxied TypeSafe decision request (`POST /v1/systemone`). Recorded before forwarding, including for requests rejected with `400` for having too many questions. |
 
 `api_family` is derived from the classified request type: `OpenAI` (OpenAI and vLLM routes), `Ollama`,

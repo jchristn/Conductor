@@ -297,6 +297,76 @@ namespace Conductor.Sdk.Tests
         }
 
         [Fact]
+        public void AdaptiveLoadBalancingSettings_GradualRecoveryDefaultsAndClamps()
+        {
+            AdaptiveLoadBalancingSettings settings = new AdaptiveLoadBalancingSettings();
+            Assert.True(settings.GradualRecovery);
+            Assert.Equal(1, settings.RecoveryMaxInFlight);
+
+            settings.RecoveryMaxInFlight = 0;
+            Assert.Equal(1, settings.RecoveryMaxInFlight);
+            settings.RecoveryMaxInFlight = 5000;
+            Assert.Equal(1000, settings.RecoveryMaxInFlight);
+
+            settings.GradualRecovery = false;
+            settings.RecoveryMaxInFlight = 4;
+            string json = JsonSerializer.Serialize(settings);
+            Assert.Contains("\"GradualRecovery\":false", json);
+            Assert.Contains("\"RecoveryMaxInFlight\":4", json);
+        }
+
+        [Fact]
+        public void RetrySettings_DefaultsMatchServerAndSerializeExpectedContractShape()
+        {
+            RetrySettings retry = new RetrySettings();
+            Assert.True(retry.Enabled);
+            Assert.Equal(2, retry.MaxAttempts);
+            Assert.True(retry.RetryOnConnectionFailure);
+            Assert.False(retry.RetryOnTimeout);
+            Assert.Equal(new List<int> { 429, 500, 502, 503, 504 }, retry.RetryOnStatusCodes);
+
+            string json = JsonSerializer.Serialize(retry);
+            Assert.Contains("\"Enabled\":true", json);
+            Assert.Contains("\"MaxAttempts\":2", json);
+            Assert.Contains("\"RetryOnConnectionFailure\":true", json);
+            Assert.Contains("\"RetryOnTimeout\":false", json);
+            Assert.Contains("\"RetryOnStatusCodes\":[429,500,502,503,504]", json);
+            Assert.DoesNotContain("MinimumAttempts", json);
+        }
+
+        [Fact]
+        public void RetrySettings_ClampsAttemptsAndNormalizesStatusCodes()
+        {
+            RetrySettings retry = new RetrySettings
+            {
+                MaxAttempts = 0,
+                RetryOnStatusCodes = new List<int> { 503, 503, 429 }
+            };
+            Assert.Equal(RetrySettings.MinimumAttempts, retry.MaxAttempts);
+            Assert.Equal(new List<int> { 503, 429 }, retry.RetryOnStatusCodes);
+
+            retry.MaxAttempts = 50;
+            Assert.Equal(RetrySettings.MaximumAttempts, retry.MaxAttempts);
+
+            retry.RetryOnStatusCodes = null;
+            Assert.Equal(RetrySettings.DefaultRetryOnStatusCodes(), retry.RetryOnStatusCodes);
+
+            RetrySettings parsed = JsonSerializer.Deserialize<RetrySettings>("{\"Enabled\":false,\"MaxAttempts\":3,\"RetryOnTimeout\":true,\"RetryOnStatusCodes\":[502]}");
+            Assert.False(parsed.Enabled);
+            Assert.Equal(3, parsed.MaxAttempts);
+            Assert.True(parsed.RetryOnTimeout);
+            Assert.Equal(new List<int> { 502 }, parsed.RetryOnStatusCodes);
+        }
+
+        [Fact]
+        public void EndpointRuntimeStatsSnapshot_DeserializesRecovering()
+        {
+            EndpointRuntimeStatsSnapshot snapshot = JsonSerializer.Deserialize<EndpointRuntimeStatsSnapshot>("{\"EndpointId\":\"mre_1\",\"BackoffActive\":false,\"Recovering\":true}");
+            Assert.True(snapshot.Recovering);
+            Assert.False(new EndpointRuntimeStatsSnapshot().Recovering);
+        }
+
+        [Fact]
         public async Task GetAnalyticsCatalogAsync_PropagatesCancellationToken()
         {
             RecordingHandler handler = new RecordingHandler(_ => JsonResponse("{}"));

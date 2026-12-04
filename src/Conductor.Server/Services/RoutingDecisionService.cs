@@ -70,12 +70,23 @@ namespace Conductor.Server.Services
         /// Evaluate a live or simulated request against a specific virtual model runner. An unclassified URL context is
         /// classified first by the runner's configured API type.
         /// </summary>
+        /// <param name="vmr">Virtual model runner. Must not be null.</param>
+        /// <param name="urlContext">URL context. Must not be null.</param>
+        /// <param name="requestContext">Request context. Must not be null.</param>
+        /// <param name="persistSessionPin">Whether a newly selected endpoint is stored as the client's session-affinity pin.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <param name="excludedEndpointIds">Endpoints to exclude from selection, for example endpoints a retried request
+        /// already tried. Excluded endpoints are listed as candidates with reason code EndpointAlreadyAttempted, and a
+        /// session-affinity pin to an excluded endpoint is bypassed without being removed. Null excludes nothing.</param>
+        /// <returns>The routing result. Never null.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when vmr, urlContext, or requestContext is null.</exception>
         public async Task<RoutingExecutionResult> EvaluateAsync(
             VirtualModelRunner vmr,
             UrlContext urlContext,
             RequestContext requestContext,
             bool persistSessionPin,
-            CancellationToken token = default)
+            CancellationToken token = default,
+            ICollection<string> excludedEndpointIds = null)
         {
             if (vmr == null) throw new ArgumentNullException(nameof(vmr));
             if (urlContext == null) throw new ArgumentNullException(nameof(urlContext));
@@ -253,7 +264,7 @@ namespace Conductor.Server.Services
 
             if (!String.IsNullOrEmpty(clientKey) && _SessionAffinityService != null)
             {
-                selectedEndpoint = await TryResolvePinnedEndpointAsync(vmr, clientKey, endpoints, policy, decision, token).ConfigureAwait(false);
+                selectedEndpoint = await TryResolvePinnedEndpointAsync(vmr, clientKey, endpoints, policy, decision, excludedEndpointIds, token).ConfigureAwait(false);
                 sessionPinUsed = selectedEndpoint != null;
             }
             else
@@ -265,7 +276,7 @@ namespace Conductor.Server.Services
             List<EndpointGroup> endpointGroups = await ResolveEndpointGroupsAsync(vmr, token).ConfigureAwait(false);
             List<EndpointAvailability> availableEndpoints = new List<EndpointAvailability>();
             AvailabilitySummary availabilitySummary = new AvailabilitySummary();
-            PopulateAvailability(decision, endpoints, availableEndpoints, availabilitySummary);
+            PopulateAvailability(decision, endpoints, availableEndpoints, availabilitySummary, excludedEndpointIds);
 
             if (selectedEndpoint == null)
             {
@@ -934,12 +945,21 @@ namespace Conductor.Server.Services
             List<ModelRunnerEndpoint> endpoints,
             LoadBalancingPolicy policy,
             RoutingDecision decision,
+            ICollection<string> excludedEndpointIds,
             CancellationToken token)
         {
             if (!_SessionAffinityService.TryGetPinnedEndpoint(vmr.Id, clientKey, out string pinnedEndpointId))
             {
                 decision.SessionAffinityOutcome = "Miss";
                 AddTimeline(decision, "SessionAffinity", "Session Affinity", "Miss", "No sticky-session pin exists for this client.");
+                return null;
+            }
+
+            if (excludedEndpointIds != null && excludedEndpointIds.Contains(pinnedEndpointId))
+            {
+                // The pin is kept: when the retry succeeds on another endpoint, the new selection replaces it.
+                decision.SessionAffinityOutcome = "RetryBypassed";
+                AddTimeline(decision, "SessionAffinity", "Session Affinity", "Bypassed", "The pinned endpoint was already tried for this request, so the retry selects another endpoint.");
                 return null;
             }
 
@@ -1011,7 +1031,8 @@ namespace Conductor.Server.Services
             RoutingDecision decision,
             List<ModelRunnerEndpoint> endpoints,
             List<EndpointAvailability> availableEndpoints,
-            AvailabilitySummary availabilitySummary)
+            AvailabilitySummary availabilitySummary,
+            ICollection<string> excludedEndpointIds = null)
         {
             foreach (ModelRunnerEndpoint endpoint in endpoints)
             {
@@ -1029,7 +1050,13 @@ namespace Conductor.Server.Services
                 candidate.HasCapacity = endpoint.MaxParallelRequests <= 0 || state == null || state.InFlightRequests < endpoint.MaxParallelRequests;
                 candidate.RuntimeStats = _RuntimeStatsService.GetSnapshot(decision.TenantId, decision.VirtualModelRunnerId, endpoint.Id, endpoint.Name);
 
-                if (!endpoint.Active)
+                if (excludedEndpointIds != null && excludedEndpointIds.Contains(endpoint.Id))
+                {
+                    availabilitySummary.AttemptedCount++;
+                    candidate.ExclusionReasonCode = "EndpointAlreadyAttempted";
+                    candidate.ExclusionReason = "The endpoint was already tried for this request.";
+                }
+                else if (!endpoint.Active)
                 {
                     availabilitySummary.InactiveCount++;
                     candidate.ExclusionReasonCode = "EndpointInactive";
@@ -1171,7 +1198,11 @@ namespace Conductor.Server.Services
 
         private void ApplyAvailabilityDenial(RoutingDecision decision, AvailabilitySummary summary)
         {
-            if (summary.AtCapacityCount > 0 && summary.UnhealthyCount == 0 && summary.QuarantinedCount == 0 && summary.DrainingCount == 0)
+            if (summary.AttemptedCount > 0)
+            {
+                Deny(decision, 502, "NoUntriedEndpointAvailable", "No endpoint that has not already been tried for this request is available.");
+            }
+            else if (summary.AtCapacityCount > 0 && summary.UnhealthyCount == 0 && summary.QuarantinedCount == 0 && summary.DrainingCount == 0)
             {
                 Deny(decision, 429, "AllEndpointsAtCapacity", "All eligible endpoints are at capacity.");
             }
@@ -1510,6 +1541,7 @@ namespace Conductor.Server.Services
             public int QuarantinedCount { get; set; }
             public int UnhealthyCount { get; set; }
             public int AtCapacityCount { get; set; }
+            public int AttemptedCount { get; set; }
         }
 
     }

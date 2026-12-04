@@ -523,6 +523,8 @@ Selector objects support simple keys such as `label`, `labels`, `value`, `equals
     "FailureThreshold": 3,
     "ExcludeBackoffEndpoints": true,
     "BackoffBreaksSessionAffinity": true,
+    "GradualRecovery": true,              // after backoff expires, limit traffic until the endpoint succeeds again
+    "RecoveryMaxInFlight": 1,             // concurrent trial requests to a recovering endpoint; 1 to 1000
     "Weights": {
       "Success": 35,
       "Latency": 25,
@@ -539,6 +541,13 @@ Selector objects support simple keys such as `label`, `labels`, `value`, `equals
   },
   "ModelDefinitionIds": ["md_llama"],
   "TimeoutMs": 300000,                    // time to first byte; see Request timeouts. Default 300000, minimum 1000
+  "Retry": {                              // same-request retry on another endpoint; see Retries
+    "Enabled": true,
+    "MaxAttempts": 2,                     // total attempts including the first; 1 to 10
+    "RetryOnConnectionFailure": true,
+    "RetryOnTimeout": false,              // a timeout is often a cold model load
+    "RetryOnStatusCodes": [429, 500, 502, 503, 504]  // 400 to 599
+  },
   "AllowEmbeddings": true,
   "AllowCompletions": true,
   "AllowModelManagement": false,
@@ -2284,6 +2293,20 @@ These VMR fields affect proxied behavior:
 | `StrictMode` | If `true`, only attached `ModelDefinitions` are accepted. A request without a model gets `400` (`StrictModeModelRequired`); an unattached model, or a VMR with no active definitions, gets `404` (`StrictModeModelRejected`, `StrictModeNoModels`). |
 | `SessionAffinityMode` | Enables sticky routing by source IP, API key, or a custom header. |
 | `TimeoutMs` | Maximum proxy wait time per request. |
+| `Retry` | Same-request retry on another endpoint. See [Retries](#retries). |
+
+### Retries
+
+When an attempt fails before any byte reaches the client, Conductor routes the same request again, excluding every endpoint it has already tried. It stops when an attempt succeeds, when `Retry.MaxAttempts` is reached, or when no untried endpoint is available. In the last two cases the client gets the last attempt's failure unchanged. Retries work with every `LoadBalancingMode`.
+
+- **What is retried:** a connection failure (`RetryOnConnectionFailure`, default `true`), Conductor's time-to-first-byte limit (`RetryOnTimeout`, default `false`), and the status codes in `RetryOnStatusCodes` (default `429`, `500`, `502`, `503`, `504`). A response with `x-should-retry: false` is never retried.
+- **Which requests:** completions, embeddings, decisions, model listing, and Anthropic token counting. Model management (pull, delete) and unclassified passthrough requests are never retried.
+- **Never after streaming starts:** the decision is made on the response status, before anything is sent to the client. A stream that fails partway through is not retried.
+- **Each attempt is a new routing decision:** reservations, model access, and model configuration are evaluated again for the next endpoint. An endpoint already tried appears as a candidate with exclusion reason `EndpointAlreadyAttempted`. A session-affinity pin to an endpoint already tried is bypassed (`SessionAffinityOutcome` `RetryBypassed`), and a successful retry re-pins the client to the endpoint that served it.
+- **No waiting:** a retry uses the next endpoint only if it has a free slot immediately. It does not wait in the QoS queue again.
+- **Visibility:** a retried response carries `X-Conductor-Attempt-Count` (2 or more). The routing decision's `AttemptCount` and its timeline record each failed attempt (`UpstreamAttempt`) and the reroute (`Retry`). Request history records the endpoint that produced the final response. Each retry increments `conductor_inference_retries_total`.
+- **Runtime statistics:** each failed attempt is charged to the endpoint that failed, so adaptive backoff applies to it.
+- **Validation:** a status code outside `400`–`599` is an error (`RetryStatusCodeInvalid`). Retries enabled with nothing that triggers them is a warning (`RetryHasNoTriggers`).
 
 ### Health probe on the VMR base URL
 
