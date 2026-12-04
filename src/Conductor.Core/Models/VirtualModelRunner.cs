@@ -140,6 +140,29 @@ namespace Conductor.Core.Models
         }
 
         /// <summary>
+        /// Same-request retry settings: when a forwarded request fails before any response byte reaches the client, the
+        /// request is routed again to an endpoint not yet tried. Applies in every load-balancing mode. Never null; null
+        /// assigns default settings (enabled, two attempts).
+        /// </summary>
+        public RetrySettings Retry
+        {
+            get => _Retry;
+            set => _Retry = value ?? new RetrySettings();
+        }
+
+        /// <summary>
+        /// JSON-serialized retry settings for database storage.
+        /// </summary>
+        [JsonIgnore]
+        public string RetryJson
+        {
+            get => _Serializer.SerializeJson(_Retry ?? new RetrySettings(), false);
+            set => _Retry = String.IsNullOrEmpty(value)
+                ? new RetrySettings()
+                : (_Serializer.DeserializeJson<RetrySettings>(value) ?? new RetrySettings());
+        }
+
+        /// <summary>
         /// JSON-serialized adaptive load-balancing settings for database storage.
         /// </summary>
         [JsonIgnore]
@@ -459,6 +482,7 @@ namespace Conductor.Core.Models
         private AdaptiveLoadBalancingSettings _AdaptiveLoadBalancing = new AdaptiveLoadBalancingSettings();
         private string _AdaptiveLoadBalancingJson = "{}";
         private KeepWarmSettings _KeepWarm = new KeepWarmSettings();
+        private RetrySettings _Retry = new RetrySettings();
         private List<EndpointGroup> _EndpointGroups = new List<EndpointGroup>();
         private string _EndpointGroupsJson = "[]";
         private List<string> _EndpointGroupIds = new List<string>();

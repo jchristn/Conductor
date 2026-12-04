@@ -7,6 +7,7 @@ namespace Conductor.Server.Services
     using System.Threading.Tasks;
     using Conductor.Core.Database;
     using Conductor.Core.Enums;
+    using Conductor.Core.Helpers;
     using Conductor.Core.Models;
     using Conductor.Core.Settings;
     using SyslogLogging;
@@ -313,16 +314,14 @@ namespace Conductor.Server.Services
                 return null;
             }
 
-            EnumerationResult<ModelAccessRule> rules = await _Database.ModelAccessPolicy.EnumerateRulesAsync(
-                tenantId,
-                policyId,
-                new EnumerationRequest { MaxResults = 10000 },
-                token).ConfigureAwait(false);
+            List<ModelAccessRule> rules = await EnumerationHelper.EnumerateAllAsync<ModelAccessRule>(
+                (request, ct) => _Database.ModelAccessPolicy.EnumerateRulesAsync(tenantId, policyId, request, ct),
+                token: token).ConfigureAwait(false);
 
             CachedPolicy snapshot = new CachedPolicy
             {
                 Policy = policy,
-                Rules = rules.Data ?? new List<ModelAccessRule>(),
+                Rules = rules,
                 PolicyLastUpdateUtc = policy.LastUpdateUtc,
                 CachedUtc = DateTime.UtcNow
             };

@@ -1,6 +1,7 @@
 namespace Conductor.Server.Controllers
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
     using Conductor.Core.Database;
     using Conductor.Core.Helpers;
@@ -120,8 +121,9 @@ namespace Conductor.Server.Controllers
                 throw new WebserverException(ApiResultEnum.NotFound);
 
             // Remove references from virtual model runners
-            EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (VirtualModelRunner vmr in vmrs.Data)
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (VirtualModelRunner vmr in vmrs)
             {
                 if (vmr.ModelConfigurationIds != null && vmr.ModelConfigurationIds.Contains(id))
                 {

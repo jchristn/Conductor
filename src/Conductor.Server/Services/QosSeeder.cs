@@ -136,12 +136,11 @@ namespace Conductor.Server.Services
         {
             if (defaultProfile == null) return;
 
-            EnumerationResult<VirtualModelRunner> vmrs = await _Database.VirtualModelRunner.EnumerateAsync(
-                tenantId, new EnumerationRequest { MaxResults = 10000 }, token).ConfigureAwait(false);
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => _Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct),
+                token: token).ConfigureAwait(false);
 
-            if (vmrs?.Data == null) return;
-
-            foreach (VirtualModelRunner vmr in vmrs.Data)
+            foreach (VirtualModelRunner vmr in vmrs)
             {
                 if (String.IsNullOrEmpty(vmr.QosProfileId))
                 {

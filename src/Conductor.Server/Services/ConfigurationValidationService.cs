@@ -71,8 +71,8 @@ namespace Conductor.Server.Services
 
             if (!String.IsNullOrWhiteSpace(normalizedBasePath))
             {
-                EnumerationResult<VirtualModelRunner> existingVmrs = await _Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }, token).ConfigureAwait(false);
-                foreach (VirtualModelRunner existing in existingVmrs.Data ?? new List<VirtualModelRunner>())
+                List<VirtualModelRunner> existingVmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>((request, ct) => _Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false);
+                foreach (VirtualModelRunner existing in existingVmrs)
                 {
                     if (!String.Equals(existing.Id, existingId ?? vmr.Id, StringComparison.Ordinal)
                         && String.Equals(existing.BasePath, normalizedBasePath, StringComparison.OrdinalIgnoreCase))
@@ -356,8 +356,8 @@ namespace Conductor.Server.Services
             ModelRunnerEndpoint stored = await _Database.ModelRunnerEndpoint.ReadAsync(tenantId, existingId, token).ConfigureAwait(false);
             if (stored == null || stored.ApiType == endpoint.ApiType) return;
 
-            EnumerationResult<VirtualModelRunner> vmrs = await _Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }, token).ConfigureAwait(false);
-            List<VirtualModelRunner> incompatible = (vmrs?.Data ?? new List<VirtualModelRunner>())
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>((request, ct) => _Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false);
+            List<VirtualModelRunner> incompatible = vmrs
                 .Where(vmr => vmr.ModelRunnerEndpointIds != null
                     && vmr.ModelRunnerEndpointIds.Contains(existingId)
                     && !ApiTypeCompatibility.AcceptsEndpoint(vmr.ApiType, endpoint.ApiType))
@@ -386,8 +386,8 @@ namespace Conductor.Server.Services
                 AddError(result, "NameRequired", "Name", "Name is required.");
             }
 
-            EnumerationResult<ModelDefinition> definitions = await _Database.ModelDefinition.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }, token).ConfigureAwait(false);
-            if (definitions.Data.Exists(item => !String.Equals(item.Id, existingId ?? modelDefinition.Id, StringComparison.Ordinal) && String.Equals(item.Name, modelDefinition.Name, StringComparison.OrdinalIgnoreCase)))
+            List<ModelDefinition> definitions = await EnumerationHelper.EnumerateAllAsync<ModelDefinition>((request, ct) => _Database.ModelDefinition.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false);
+            if (definitions.Exists(item => !String.Equals(item.Id, existingId ?? modelDefinition.Id, StringComparison.Ordinal) && String.Equals(item.Name, modelDefinition.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 AddWarning(result, "DuplicateModelName", "Name", "Another model definition in this tenant already uses the same name.");
             }
@@ -432,8 +432,8 @@ namespace Conductor.Server.Services
                 }
             }
 
-            EnumerationResult<ModelConfiguration> configurations = await _Database.ModelConfiguration.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }, token).ConfigureAwait(false);
-            if (configurations.Data.Exists(item => !String.Equals(item.Id, existingId ?? configuration.Id, StringComparison.Ordinal) && String.Equals(item.Name, configuration.Name, StringComparison.OrdinalIgnoreCase)))
+            List<ModelConfiguration> configurations = await EnumerationHelper.EnumerateAllAsync<ModelConfiguration>((request, ct) => _Database.ModelConfiguration.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false);
+            if (configurations.Exists(item => !String.Equals(item.Id, existingId ?? configuration.Id, StringComparison.Ordinal) && String.Equals(item.Name, configuration.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 AddWarning(result, "DuplicateConfigurationName", "Name", "Another model configuration in this tenant already uses the same name.");
             }
@@ -475,8 +475,8 @@ namespace Conductor.Server.Services
 
             if (UsesRigMetrics(policy))
             {
-                EnumerationResult<ModelRunnerEndpoint> endpoints = await _Database.ModelRunnerEndpoint.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }, token).ConfigureAwait(false);
-                if (!(endpoints.Data ?? new List<ModelRunnerEndpoint>()).Exists(item => item.RigMonitor != null && item.RigMonitor.Enabled))
+                List<ModelRunnerEndpoint> endpoints = await EnumerationHelper.EnumerateAllAsync<ModelRunnerEndpoint>((request, ct) => _Database.ModelRunnerEndpoint.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false);
+                if (!endpoints.Exists(item => item.RigMonitor != null && item.RigMonitor.Enabled))
                 {
                     AddWarning(result, "RigMetricsWithoutCoverage", null, "This policy references RigMonitor-backed metrics, but no endpoint in the tenant currently has RigMonitor enabled.");
                 }
@@ -546,8 +546,8 @@ namespace Conductor.Server.Services
                 }
             }
 
-            EnumerationResult<EndpointGroup> groups = await _Database.EndpointGroup.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }, token).ConfigureAwait(false);
-            if ((groups.Data ?? new List<EndpointGroup>()).Exists(item => !String.Equals(item.Id, existingId ?? group.Id, StringComparison.Ordinal) && String.Equals(item.Name, group.Name, StringComparison.OrdinalIgnoreCase)))
+            List<EndpointGroup> groups = await EnumerationHelper.EnumerateAllAsync<EndpointGroup>((request, ct) => _Database.EndpointGroup.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false);
+            if (groups.Exists(item => !String.Equals(item.Id, existingId ?? group.Id, StringComparison.Ordinal) && String.Equals(item.Name, group.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 AddWarning(result, "DuplicateEndpointGroupName", "Name", "Another endpoint group in this tenant already uses the same name.");
             }

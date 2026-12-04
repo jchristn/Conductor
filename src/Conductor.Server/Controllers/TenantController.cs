@@ -137,71 +137,81 @@ namespace Conductor.Server.Controllers
             await RequestHistoryPurger.DeleteForTenantAsync(Database, _RequestHistoryService, tenantId).ConfigureAwait(false);
 
             // Delete virtual model runners
-            EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (VirtualModelRunner vmr in vmrs.Data)
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (VirtualModelRunner vmr in vmrs)
             {
                 await Database.VirtualModelRunner.DeleteAsync(tenantId, vmr.Id);
             }
 
             // Delete model configurations
-            EnumerationResult<ModelConfiguration> configs = await Database.ModelConfiguration.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (ModelConfiguration config in configs.Data)
+            List<ModelConfiguration> configs = await EnumerationHelper.EnumerateAllAsync<ModelConfiguration>(
+                (request, ct) => Database.ModelConfiguration.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (ModelConfiguration config in configs)
             {
                 await Database.ModelConfiguration.DeleteAsync(tenantId, config.Id);
             }
 
             // Delete model definitions
-            EnumerationResult<ModelDefinition> definitions = await Database.ModelDefinition.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (ModelDefinition definition in definitions.Data)
+            List<ModelDefinition> definitions = await EnumerationHelper.EnumerateAllAsync<ModelDefinition>(
+                (request, ct) => Database.ModelDefinition.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (ModelDefinition definition in definitions)
             {
                 await Database.ModelDefinition.DeleteAsync(tenantId, definition.Id);
             }
 
             // Delete model runner endpoints
-            EnumerationResult<ModelRunnerEndpoint> endpoints = await Database.ModelRunnerEndpoint.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (ModelRunnerEndpoint endpoint in endpoints.Data)
+            List<ModelRunnerEndpoint> endpoints = await EnumerationHelper.EnumerateAllAsync<ModelRunnerEndpoint>(
+                (request, ct) => Database.ModelRunnerEndpoint.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (ModelRunnerEndpoint endpoint in endpoints)
             {
                 await Database.ModelRunnerEndpoint.DeleteAsync(tenantId, endpoint.Id);
             }
 
             // Delete credentials
-            EnumerationResult<Credential> credentials = await Database.Credential.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (Credential credential in credentials.Data)
+            List<Credential> credentials = await EnumerationHelper.EnumerateAllAsync<Credential>(
+                (request, ct) => Database.Credential.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (Credential credential in credentials)
             {
                 await Database.Credential.DeleteAsync(tenantId, credential.Id);
             }
 
             // Delete users
-            EnumerationResult<UserMaster> users = await Database.User.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (UserMaster user in users.Data)
+            List<UserMaster> users = await EnumerationHelper.EnumerateAllAsync<UserMaster>(
+                (request, ct) => Database.User.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (UserMaster user in users)
             {
                 await Database.User.DeleteAsync(tenantId, user.Id);
             }
 
             // Delete load-balancing policies
-            EnumerationResult<LoadBalancingPolicy> lbPolicies = await Database.LoadBalancingPolicy.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (LoadBalancingPolicy policy in lbPolicies.Data)
+            List<LoadBalancingPolicy> lbPolicies = await EnumerationHelper.EnumerateAllAsync<LoadBalancingPolicy>(
+                (request, ct) => Database.LoadBalancingPolicy.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (LoadBalancingPolicy policy in lbPolicies)
             {
                 await Database.LoadBalancingPolicy.DeleteAsync(tenantId, policy.Id);
             }
 
             // Delete model access policies
-            EnumerationResult<ModelAccessPolicy> accessPolicies = await Database.ModelAccessPolicy.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (ModelAccessPolicy policy in accessPolicies.Data)
+            List<ModelAccessPolicy> accessPolicies = await EnumerationHelper.EnumerateAllAsync<ModelAccessPolicy>(
+                (request, ct) => Database.ModelAccessPolicy.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (ModelAccessPolicy policy in accessPolicies)
             {
                 await Database.ModelAccessPolicy.DeleteAsync(tenantId, policy.Id);
             }
 
             // Delete QoS profiles
-            EnumerationResult<QosProfile> qosProfiles = await Database.QosProfile.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (QosProfile profile in qosProfiles.Data)
+            List<QosProfile> qosProfiles = await EnumerationHelper.EnumerateAllAsync<QosProfile>(
+                (request, ct) => Database.QosProfile.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (QosProfile profile in qosProfiles)
             {
                 await Database.QosProfile.DeleteAsync(tenantId, profile.Id);
             }
 
             // Delete QoS traffic classes
-            EnumerationResult<QosTrafficClass> trafficClasses = await Database.QosTrafficClass.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (QosTrafficClass trafficClass in trafficClasses.Data)
+            List<QosTrafficClass> trafficClasses = await EnumerationHelper.EnumerateAllAsync<QosTrafficClass>(
+                (request, ct) => Database.QosTrafficClass.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (QosTrafficClass trafficClass in trafficClasses)
             {
                 await Database.QosTrafficClass.DeleteAsync(tenantId, trafficClass.Id);
             }

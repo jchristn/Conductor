@@ -7,6 +7,7 @@ namespace Conductor.Server.Controllers
     using System.Threading.Tasks;
     using Conductor.Core.Database;
     using Conductor.Core.Enums;
+    using Conductor.Core.Helpers;
     using Conductor.Core.Models;
     using Conductor.Core.Serialization;
     using Conductor.Server.Services;
@@ -67,86 +68,76 @@ namespace Conductor.Server.Controllers
                 CreatedBy = createdBy
             };
 
-            EnumerationRequest request = new EnumerationRequest { MaxResults = 10000 };
-
             // Enumerate all tenants (not tenant-scoped)
-            EnumerationResult<TenantMetadata> tenants = await Database.Tenant
-                .EnumerateAsync(request, token).ConfigureAwait(false);
-            package.Tenants = tenants.Data.ToList();
+            package.Tenants = await EnumerationHelper.EnumerateAllAsync<TenantMetadata>(
+                (request, ct) => Database.Tenant.EnumerateAsync(request, ct), token: token).ConfigureAwait(false);
             Logging.Debug(_Header + "backup includes " + package.Tenants.Count + " tenants");
 
             // For each tenant, enumerate tenant-scoped entities
             foreach (TenantMetadata tenant in package.Tenants)
             {
                 token.ThrowIfCancellationRequested();
+                string tenantId = tenant.Id;
 
                 // Users
-                EnumerationResult<UserMaster> users = await Database.User
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.Users.AddRange(users.Data);
+                package.Users.AddRange(await EnumerationHelper.EnumerateAllAsync<UserMaster>(
+                    (request, ct) => Database.User.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Credentials
-                EnumerationResult<Credential> credentials = await Database.Credential
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.Credentials.AddRange(credentials.Data);
+                package.Credentials.AddRange(await EnumerationHelper.EnumerateAllAsync<Credential>(
+                    (request, ct) => Database.Credential.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Model Definitions
-                EnumerationResult<ModelDefinition> modelDefs = await Database.ModelDefinition
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.ModelDefinitions.AddRange(modelDefs.Data);
+                package.ModelDefinitions.AddRange(await EnumerationHelper.EnumerateAllAsync<ModelDefinition>(
+                    (request, ct) => Database.ModelDefinition.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Model Configurations
-                EnumerationResult<ModelConfiguration> modelConfigs = await Database.ModelConfiguration
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.ModelConfigurations.AddRange(modelConfigs.Data);
+                package.ModelConfigurations.AddRange(await EnumerationHelper.EnumerateAllAsync<ModelConfiguration>(
+                    (request, ct) => Database.ModelConfiguration.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Model Runner Endpoints
-                EnumerationResult<ModelRunnerEndpoint> endpoints = await Database.ModelRunnerEndpoint
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.ModelRunnerEndpoints.AddRange(endpoints.Data);
+                package.ModelRunnerEndpoints.AddRange(await EnumerationHelper.EnumerateAllAsync<ModelRunnerEndpoint>(
+                    (request, ct) => Database.ModelRunnerEndpoint.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Endpoint Groups
-                EnumerationResult<EndpointGroup> endpointGroups = await Database.EndpointGroup
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.EndpointGroups.AddRange(endpointGroups.Data);
+                package.EndpointGroups.AddRange(await EnumerationHelper.EnumerateAllAsync<EndpointGroup>(
+                    (request, ct) => Database.EndpointGroup.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Virtual Model Runners
-                EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.VirtualModelRunners.AddRange(vmrs.Data);
+                package.VirtualModelRunners.AddRange(await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                    (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Virtual Model Runner Reservations
-                EnumerationResult<VirtualModelRunnerReservation> reservations = await Database.VirtualModelRunnerReservation
-                    .EnumerateAsync(new VirtualModelRunnerReservationFilter
+                package.VirtualModelRunnerReservations.AddRange(await EnumerationHelper.EnumerateAllAsync<VirtualModelRunnerReservation>(
+                    (request, ct) => Database.VirtualModelRunnerReservation.EnumerateAsync(new VirtualModelRunnerReservationFilter
                     {
-                        TenantId = tenant.Id,
-                        MaxResults = request.MaxResults
-                    }, token).ConfigureAwait(false);
-                package.VirtualModelRunnerReservations.AddRange(reservations.Data);
+                        TenantId = tenantId,
+                        MaxResults = request.MaxResults,
+                        ContinuationToken = request.ContinuationToken
+                    }, ct), token: token).ConfigureAwait(false));
 
                 // Load Balancing Policies
-                EnumerationResult<LoadBalancingPolicy> policies = await Database.LoadBalancingPolicy
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.LoadBalancingPolicies.AddRange(policies.Data);
+                package.LoadBalancingPolicies.AddRange(await EnumerationHelper.EnumerateAllAsync<LoadBalancingPolicy>(
+                    (request, ct) => Database.LoadBalancingPolicy.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false));
 
                 // Model Access Policies and Rules
-                EnumerationResult<ModelAccessPolicy> modelAccessPolicies = await Database.ModelAccessPolicy
-                    .EnumerateAsync(tenant.Id, request, token).ConfigureAwait(false);
-                package.ModelAccessPolicies.AddRange(modelAccessPolicies.Data);
+                List<ModelAccessPolicy> modelAccessPolicies = await EnumerationHelper.EnumerateAllAsync<ModelAccessPolicy>(
+                    (request, ct) => Database.ModelAccessPolicy.EnumerateAsync(tenantId, request, ct), token: token).ConfigureAwait(false);
+                package.ModelAccessPolicies.AddRange(modelAccessPolicies);
 
-                foreach (ModelAccessPolicy modelAccessPolicy in modelAccessPolicies.Data)
+                foreach (ModelAccessPolicy modelAccessPolicy in modelAccessPolicies)
                 {
-                    EnumerationResult<ModelAccessRule> modelAccessRules = await Database.ModelAccessPolicy
-                        .EnumerateRulesAsync(tenant.Id, modelAccessPolicy.Id, request, token).ConfigureAwait(false);
-                    modelAccessPolicy.Rules = modelAccessRules.Data.ToList();
-                    package.ModelAccessRules.AddRange(modelAccessRules.Data);
+                    string policyId = modelAccessPolicy.Id;
+                    List<ModelAccessRule> modelAccessRules = await EnumerationHelper.EnumerateAllAsync<ModelAccessRule>(
+                        (request, ct) => Database.ModelAccessPolicy.EnumerateRulesAsync(tenantId, policyId, request, ct), token: token).ConfigureAwait(false);
+                    modelAccessPolicy.Rules = modelAccessRules.ToList();
+                    package.ModelAccessRules.AddRange(modelAccessRules);
                 }
             }
 
             // Administrators (global, not tenant-scoped)
-            EnumerationResult<Administrator> admins = await Database.Administrator
-                .EnumerateAsync(request, token).ConfigureAwait(false);
-            package.Administrators = admins.Data.ToList();
+            package.Administrators = await EnumerationHelper.EnumerateAllAsync<Administrator>(
+                (request, ct) => Database.Administrator.EnumerateAsync(request, ct), token: token).ConfigureAwait(false);
 
             Logging.Info(_Header + "backup completed: " +
                 package.Tenants.Count + " tenants, " +

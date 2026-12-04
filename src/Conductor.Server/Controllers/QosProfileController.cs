@@ -148,8 +148,9 @@ namespace Conductor.Server.Controllers
             QosProfile defaultProfile = await Database.QosProfile.ReadDefaultAsync(tenantId).ConfigureAwait(false);
             string reassignTo = defaultProfile?.Id;
 
-            EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }).ConfigureAwait(false);
-            foreach (VirtualModelRunner vmr in vmrs.Data.Where(v => String.Equals(v.QosProfileId, id, StringComparison.Ordinal)))
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (VirtualModelRunner vmr in vmrs.Where(v => String.Equals(v.QosProfileId, id, StringComparison.Ordinal)))
             {
                 vmr.QosProfileId = reassignTo;
                 await Database.VirtualModelRunner.UpdateAsync(vmr).ConfigureAwait(false);

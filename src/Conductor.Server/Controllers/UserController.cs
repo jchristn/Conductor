@@ -1,6 +1,7 @@
 namespace Conductor.Server.Controllers
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using System.Threading.Tasks;
     using Conductor.Core.Database;
@@ -127,8 +128,9 @@ namespace Conductor.Server.Controllers
                 throw new WebserverException(ApiResultEnum.NotFound);
 
             // Delete all credentials associated with this user
-            EnumerationResult<Credential> credentials = await Database.Credential.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (Credential credential in credentials.Data)
+            List<Credential> credentials = await EnumerationHelper.EnumerateAllAsync<Credential>(
+                (request, ct) => Database.Credential.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (Credential credential in credentials)
             {
                 if (credential.UserId == id)
                 {

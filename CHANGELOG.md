@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.1
+
+- Fixed internal operations that read only the first 1,000 records of a list. They requested `MaxResults = 10000`, which is capped at 1,000, and never followed the continuation token, so any records past the first 1,000 were silently skipped. Every such operation now reads all pages through the new `EnumerationHelper.EnumerateAllAsync`. Affected operations:
+  - Tenant delete and purge left subordinate records behind.
+  - Backup export omitted records of every entity type.
+  - Model access evaluation and the access-control rules cache ignored rules past the first 1,000.
+  - The health check service monitored only the first 1,000 endpoints across all tenants.
+  - Deleting a QoS profile (REST and MCP `conductor_delete_qos_profile`), load-balancing policy, model access policy, model definition, model configuration, endpoint, or endpoint group left virtual model runners or endpoint groups referencing the deleted record.
+  - Deleting a user left their credentials behind.
+  - QoS seeding did not assign the default profile to every virtual model runner.
+  - Validation missed base path collisions, duplicate names, endpoint API type conflicts, and RigMonitor coverage beyond the first 1,000 records.
+
 ## v1.1.0
 
 - Added the `Anthropic` endpoint and VMR type for the Anthropic Messages API: `POST /v1/messages` (including streaming), `POST /v1/messages/count_tokens`, `GET /v1/models`, and `GET /v1/models/{id}`. Conductor sends the endpoint key in `x-api-key`, sends `anthropic-version` (client header, then the endpoint's new `AnthropicVersion`, then `Settings.Anthropic.DefaultVersion` of `2023-06-01`), and forwards `anthropic-beta`. Claude Code and the Anthropic SDKs work with `ANTHROPIC_BASE_URL` set to the VMR base URL and a Conductor credential.

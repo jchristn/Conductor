@@ -183,8 +183,9 @@ namespace Conductor.Server.Controllers
                 throw new WebserverException(ApiResultEnum.NotFound);
 
             // Remove references from virtual model runners
-            EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (VirtualModelRunner vmr in vmrs.Data)
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (VirtualModelRunner vmr in vmrs)
             {
                 if (vmr.ModelRunnerEndpointIds != null && vmr.ModelRunnerEndpointIds.Contains(id))
                 {
@@ -195,8 +196,9 @@ namespace Conductor.Server.Controllers
                 }
             }
 
-            EnumerationResult<EndpointGroup> endpointGroups = await Database.EndpointGroup.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 });
-            foreach (EndpointGroup group in endpointGroups.Data ?? new List<EndpointGroup>())
+            List<EndpointGroup> endpointGroups = await EnumerationHelper.EnumerateAllAsync<EndpointGroup>(
+                (request, ct) => Database.EndpointGroup.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (EndpointGroup group in endpointGroups)
             {
                 if (group.EndpointIds == null || !group.EndpointIds.Contains(id))
                 {

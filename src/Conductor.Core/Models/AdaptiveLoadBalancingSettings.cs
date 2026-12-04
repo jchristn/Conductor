@@ -70,6 +70,26 @@ namespace Conductor.Core.Models
         public bool BackoffBreaksSessionAffinity { get; set; } = true;
 
         /// <summary>
+        /// Whether an endpoint returns to full traffic gradually after transient backoff expires. While recovering (backoff
+        /// has expired but the endpoint has not succeeded since the failure that started it), adaptive selection sends the
+        /// endpoint at most <see cref="RecoveryMaxInFlight"/> concurrent requests, and the first failure starts a new, longer
+        /// backoff immediately. When every eligible endpoint is recovering and at its limit, recovering endpoints are still
+        /// selected so the request is not rejected. Applies only when <see cref="ExcludeBackoffEndpoints"/> is true.
+        /// Default: true.
+        /// </summary>
+        public bool GradualRecovery { get; set; } = true;
+
+        /// <summary>
+        /// Concurrent requests a recovering endpoint receives before adaptive selection prefers other endpoints.
+        /// Minimum: 1. Maximum: 1000. Default: 1. Values outside the range are clamped.
+        /// </summary>
+        public int RecoveryMaxInFlight
+        {
+            get => _RecoveryMaxInFlight;
+            set => _RecoveryMaxInFlight = (value < 1 ? 1 : (value > 1000 ? 1000 : value));
+        }
+
+        /// <summary>
         /// Adaptive score weights.
         /// </summary>
         public AdaptiveScoreWeights Weights
@@ -84,6 +104,7 @@ namespace Conductor.Core.Models
         private int _BackoffBaseMs = 30000;
         private int _BackoffMaxMs = 300000;
         private int _FailureThreshold = 3;
+        private int _RecoveryMaxInFlight = 1;
         private AdaptiveScoreWeights _Weights = new AdaptiveScoreWeights();
     }
 }

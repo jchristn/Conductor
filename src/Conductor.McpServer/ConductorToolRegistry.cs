@@ -1087,17 +1087,14 @@ namespace Conductor.McpServer
                 QosProfile defaultProfile = _Database.QosProfile.ReadDefaultAsync(tenantId).GetAwaiter().GetResult();
                 string reassignTo = defaultProfile != null ? defaultProfile.Id : null;
 
-                EnumerationResult<VirtualModelRunner> vmrs = _Database.VirtualModelRunner
-                    .EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }).GetAwaiter().GetResult();
-                if (vmrs?.Data != null)
+                List<VirtualModelRunner> vmrs = EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                    (request, ct) => _Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).GetAwaiter().GetResult();
+                foreach (VirtualModelRunner vmr in vmrs)
                 {
-                    foreach (VirtualModelRunner vmr in vmrs.Data)
+                    if (String.Equals(vmr.QosProfileId, profileId, StringComparison.Ordinal))
                     {
-                        if (String.Equals(vmr.QosProfileId, profileId, StringComparison.Ordinal))
-                        {
-                            vmr.QosProfileId = reassignTo;
-                            _Database.VirtualModelRunner.UpdateAsync(vmr).GetAwaiter().GetResult();
-                        }
+                        vmr.QosProfileId = reassignTo;
+                        _Database.VirtualModelRunner.UpdateAsync(vmr).GetAwaiter().GetResult();
                     }
                 }
 

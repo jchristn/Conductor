@@ -168,9 +168,10 @@ namespace Conductor.Server.Controllers
             if (!exists)
                 throw new WebserverException(ApiResultEnum.NotFound);
 
-            EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }).ConfigureAwait(false);
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
             List<VirtualModelRunner> attachedVmrs = new List<VirtualModelRunner>();
-            foreach (VirtualModelRunner vmr in vmrs.Data ?? new List<VirtualModelRunner>())
+            foreach (VirtualModelRunner vmr in vmrs)
             {
                 if (String.Equals(vmr.ModelAccessPolicyId, id, StringComparison.Ordinal))
                 {
@@ -303,11 +304,8 @@ namespace Conductor.Server.Controllers
 
         private async Task PopulateRulesAsync(ModelAccessPolicy policy)
         {
-            EnumerationResult<ModelAccessRule> rules = await Database.ModelAccessPolicy.EnumerateRulesAsync(
-                policy.TenantId,
-                policy.Id,
-                new EnumerationRequest { MaxResults = 10000 }).ConfigureAwait(false);
-            policy.Rules = rules.Data ?? new List<ModelAccessRule>();
+            policy.Rules = await EnumerationHelper.EnumerateAllAsync<ModelAccessRule>(
+                (request, ct) => Database.ModelAccessPolicy.EnumerateRulesAsync(policy.TenantId, policy.Id, request, ct)).ConfigureAwait(false);
         }
 
         private async Task EnrichContextAsync(ModelAccessEvaluationContext context)

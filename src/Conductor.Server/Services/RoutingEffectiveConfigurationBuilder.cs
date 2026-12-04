@@ -87,7 +87,7 @@ namespace Conductor.Server.Services
             if (policy == null) return;
 
             EnumerationResult<ModelAccessRule> rules = await _Database.ModelAccessPolicy
-                .EnumerateRulesAsync(vmr.TenantId, policy.Id, new EnumerationRequest { MaxResults = 10000 }, token)
+                .EnumerateRulesAsync(vmr.TenantId, policy.Id, new EnumerationRequest { MaxResults = 1 }, token)
                 .ConfigureAwait(false);
             int ruleCount = rules?.Data?.Count ?? 0;
             if (rules?.TotalCount != null)

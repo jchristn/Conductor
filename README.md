@@ -2,7 +2,7 @@
 
 # Conductor
 
-Project version: `1.1.0`
+Project version: `1.1.1`
 
 Conductor is a platform for managing models, model runners, model configurations, and virtualizing combinations into virtual model runners exposed to the network through OpenAI, vLLM, Gemini, Ollama, Anthropic, and TypeSafe System One (decision model) APIs. Upstream endpoints can be Ollama, Ollama Cloud, OpenAI, OpenAI-compatible servers, vLLM, Gemini, Anthropic, hosted TypeSafe Jev models, or a local Ollaya runtime.
 
@@ -47,7 +47,7 @@ docker compose up -d
 ```
 
 The server will be available at `http://127.0.0.1:9000` and the dashboard at `http://127.0.0.1:9100`. Examples in this document use `127.0.0.1` rather than `localhost` for loopback addresses, because some clients (notably on Windows) try IPv6 `::1` first for `localhost` and stall before falling back to IPv4.
-The Compose file uses the named Docker Hub images `jchristn77/conductor-server:v1.1.0` and `jchristn77/conductor-dashboard:v1.1.0`, starts PostgreSQL with a persisted `conductor-postgres-data` volume, and runs a one-shot `conductor-db-init` container to create the database schema and factory default records.
+The Compose file uses the named Docker Hub images `jchristn77/conductor-server:v1.1.1` and `jchristn77/conductor-dashboard:v1.1.1`, starts PostgreSQL with a persisted `conductor-postgres-data` volume, and runs a one-shot `conductor-db-init` container to create the database schema and factory default records.
 
 The dashboard container receives `CONDUCTOR_SERVER_URL=http://localhost:9000` from `docker/compose.yaml` (quoted as written in that file), so the login page points browsers at the host-exposed Conductor API by default.
 
@@ -230,6 +230,10 @@ The SDKs include helpers for:
 - request-history search, summary, detail, analytics, and bulk deletion
 - analytics catalog, query, summary, TTFT, token usage, estimate-only cost, user, and access/reliability routes
 - observability metrics summary and text export
+
+## Upgrading to v1.1.1
+
+v1.1.1 is a bug-fix release with no schema or configuration changes. Internal operations such as tenant deletion, backup export, model access evaluation, and endpoint health monitoring previously processed only the first 1,000 records of each list; they now process every record. If you deleted a tenant, QoS profile, load-balancing policy, model access policy, model definition, model configuration, endpoint, endpoint group, or user in a deployment that had more than 1,000 records of a related type, check for orphaned records or stale references. Take a new backup if earlier backups were made from such a deployment. See [CHANGELOG.md](./CHANGELOG.md#v111).
 
 ## Upgrading to v1.1.0
 
@@ -1175,8 +1179,8 @@ Response includes:
 
 The included Docker Compose setup uses named Docker Hub images:
 
-- **Server**: `jchristn77/conductor-server:v1.1.0`
-- **Dashboard**: `jchristn77/conductor-dashboard:v1.1.0`
+- **Server**: `jchristn77/conductor-server:v1.1.1`
+- **Dashboard**: `jchristn77/conductor-dashboard:v1.1.1`
 
 ### Building Docker Images
 
@@ -1184,21 +1188,21 @@ Windows:
 
 ```bash
 # Build and push server with the specified tag and latest
-build-server.bat v1.1.0
+build-server.bat v1.1.1
 
 # Build and push dashboard with the specified tag and latest
-build-dashboard.bat v1.1.0
+build-dashboard.bat v1.1.1
 
 # Build and push both images with the specified tag and latest
-build-all.bat v1.1.0
+build-all.bat v1.1.1
 ```
 
 macOS and Linux:
 
 ```bash
-./build-server.sh v1.1.0
-./build-dashboard.sh v1.1.0
-./build-all.sh v1.1.0
+./build-server.sh v1.1.1
+./build-dashboard.sh v1.1.1
+./build-all.sh v1.1.1
 ```
 
 The scripts build with the `cloud-jchristn77-jchristn77` Docker Build Cloud builder. The `.sh` scripts build `linux/amd64` images by default, so building on Apple silicon still produces images that run on x86-64 hosts; set `DOCKER_PLATFORM` (for example `linux/arm64`) or `DOCKER_BUILDER` to override.

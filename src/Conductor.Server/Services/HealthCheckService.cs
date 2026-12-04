@@ -13,6 +13,7 @@ namespace Conductor.Server.Services
     using System.Threading.Tasks;
     using Conductor.Core.Database;
     using Conductor.Core.Enums;
+    using Conductor.Core.Helpers;
     using Conductor.Core.Models;
     using Conductor.Core.Settings;
     using Conductor.Core.Telemetry;
@@ -107,22 +108,19 @@ namespace Conductor.Server.Services
             try
             {
                 // Load all endpoints from database (null tenantId = all tenants)
-                EnumerationResult<ModelRunnerEndpoint> result = await _Database.ModelRunnerEndpoint.EnumerateAsync(
-                    null,
-                    new EnumerationRequest { MaxResults = 10000 },
-                    token).ConfigureAwait(false);
+                List<ModelRunnerEndpoint> endpoints = await EnumerationHelper.EnumerateAllAsync<ModelRunnerEndpoint>(
+                    (request, ct) => _Database.ModelRunnerEndpoint.EnumerateAsync(null, request, ct),
+                    token: token).ConfigureAwait(false);
 
-                if (result?.Data != null)
+                foreach (ModelRunnerEndpoint endpoint in endpoints)
                 {
-                    foreach (ModelRunnerEndpoint endpoint in result.Data)
+                    if (endpoint.Active)
                     {
-                        if (endpoint.Active)
-                        {
-                            StartHealthCheckTask(endpoint);
-                        }
+                        StartHealthCheckTask(endpoint);
                     }
-                    _Logging.Info(_Header + "started monitoring " + result.Data.Count(e => e.Active) + " active endpoints");
                 }
+
+                _Logging.Info(_Header + "started monitoring " + endpoints.Count(e => e.Active) + " active endpoints");
             }
             catch (Exception ex)
             {

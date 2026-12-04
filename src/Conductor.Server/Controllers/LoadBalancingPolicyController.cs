@@ -1,6 +1,7 @@
 namespace Conductor.Server.Controllers
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using System.Threading.Tasks;
     using Conductor.Core.Database;
@@ -139,8 +140,9 @@ namespace Conductor.Server.Controllers
             if (!exists)
                 throw new WebserverException(ApiResultEnum.NotFound);
 
-            EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner.EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 }).ConfigureAwait(false);
-            foreach (VirtualModelRunner vmr in vmrs.Data.Where(v => String.Equals(v.LoadBalancingPolicyId, id, StringComparison.Ordinal)))
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
+            foreach (VirtualModelRunner vmr in vmrs.Where(v => String.Equals(v.LoadBalancingPolicyId, id, StringComparison.Ordinal)))
             {
                 vmr.LoadBalancingPolicyId = null;
                 await Database.VirtualModelRunner.UpdateAsync(vmr).ConfigureAwait(false);

@@ -103,11 +103,10 @@ namespace Conductor.Server.Controllers
             if (!exists)
                 throw new WebserverException(ApiResultEnum.NotFound);
 
-            EnumerationResult<VirtualModelRunner> vmrs = await Database.VirtualModelRunner
-                .EnumerateAsync(tenantId, new EnumerationRequest { MaxResults = 10000 })
-                .ConfigureAwait(false);
+            List<VirtualModelRunner> vmrs = await EnumerationHelper.EnumerateAllAsync<VirtualModelRunner>(
+                (request, ct) => Database.VirtualModelRunner.EnumerateAsync(tenantId, request, ct)).ConfigureAwait(false);
 
-            foreach (VirtualModelRunner vmr in vmrs.Data ?? new List<VirtualModelRunner>())
+            foreach (VirtualModelRunner vmr in vmrs)
             {
                 if (vmr.EndpointGroupIds == null || !vmr.EndpointGroupIds.Contains(id))
                 {
