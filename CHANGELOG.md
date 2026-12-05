@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The health check service now re-reads every endpoint from the database every 30 seconds (`HealthCheckService.EndpointReconcileIntervalMs`; 0 disables) and starts, restarts, or stops health checks for endpoints that were created, changed, or deleted outside the server process. Previously such endpoints were only picked up at startup, so an endpoint added by another Conductor instance sharing the database, by a backup restore, or by a direct database edit was never health-checked until the server restarted. Changes made through the server's own REST API still apply immediately.
+- A virtual model runner's QoS runtime now rebuilds when its profile was edited outside the server process, such as through the MCP server's `conductor_update_qos_profile` tool or another Conductor instance. While the runner serves traffic, the server compares the profile's `LastUpdateUtc` with the database at most every 10 seconds (`QosAdmissionService.ProfileRefreshIntervalMs`; 0 disables). Previously such edits took effect only after a server restart.
+- Fixed the health check service's endpoint-deleted debug log line, which printed `{endpointId}` literally instead of the id.
+- Added [HIGH_AVAILABILITY.md](./HIGH_AVAILABILITY.md): a step-by-step active/passive setup with two Conductor containers behind a headless Switchboard load balancer (health-checked failover, including a hung primary), sharing PostgreSQL, `conductor.json`, and the request-history directory.
+
 ## v1.1.1
 
 - `Conductor.McpServer` is now a standalone, runnable server that runs alongside the REST server against the same database. It reads `conductor-mcp.json` (or the path given as the first argument), creates it with defaults when missing, and shuts down cleanly on `SIGTERM` and `SIGINT`. The file has `Database`, `Logging` (default `logs/conductor-mcp.log`), and `Mcp` sections. Previously the project was a class library that only the `Test.McpServer` harness hosted.

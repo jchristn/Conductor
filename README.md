@@ -168,6 +168,7 @@ Replay Tour and Setup Wizard are in the **?** help menu in the page header. The 
 - [TELEMETRY.md](./TELEMETRY.md): OpenTelemetry metrics and traces, the Prometheus/Grafana/Loki/Tempo stack, dashboards, and how to integrate telemetry into your environment.
 - [QOS_OVERVIEW.md](./QOS_OVERVIEW.md): per-VMR QoS queueing: concepts, traffic classes, disciplines, how to classify and configure profiles, and how to monitor them.
 - [MCP_API.md](./MCP_API.md): running the optional MCP server and the tools it exposes.
+- [HIGH_AVAILABILITY.md](./HIGH_AVAILABILITY.md): active/passive failover with two Conductor containers behind Switchboard.
 - [ANALYTICS.md](./ANALYTICS.md): product plan for the Analytics workspace.
 - [ANALYTICS_PLAN.md](./ANALYTICS_PLAN.md): implementation tracker for the Analytics workspace.
 - [ADR 0002](./docs/adr/0002-analytics-workspace.md): Analytics workspace API, retention, authorization, saved-report, and export decisions.

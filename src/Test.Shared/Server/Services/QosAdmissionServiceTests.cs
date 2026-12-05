@@ -189,6 +189,71 @@ namespace Test.Shared.Server.Services
             }
         }
 
+        public async Task ProfileEditedOutsideProcess_RebuildsAfterRefreshInterval()
+        {
+            QosProfile profile = FifoProfile(30000);
+            VirtualModelRunner vmr = Vmr(profile);
+            QosAdmissionService service = Service(profile, capacity: 0);
+            service.ProfileRefreshIntervalMs = 1000;
+            try
+            {
+                (await service.AdmitAsync(vmr, Ctx(), CancellationToken.None)).Complete();
+                service.GetSnapshot(vmr).QosProfileName.Should().Be("test");
+
+                // Simulate an edit by another process: the stored profile changes, and nothing calls Invalidate.
+                profile.Name = "edited";
+                profile.LastUpdateUtc = profile.LastUpdateUtc.AddSeconds(1);
+
+                (await service.AdmitAsync(vmr, Ctx(), CancellationToken.None)).Complete();
+                service.GetSnapshot(vmr).QosProfileName.Should().Be("test", "the refresh interval has not elapsed");
+
+                await Task.Delay(1100);
+                (await service.AdmitAsync(vmr, Ctx(), CancellationToken.None)).Complete();
+                service.GetSnapshot(vmr).QosProfileName.Should().Be("edited");
+            }
+            finally
+            {
+                await service.DisposeAsync();
+            }
+        }
+
+        public async Task ProfileWithUnchangedVersion_IsNotRebuilt()
+        {
+            QosProfile profile = FifoProfile(30000);
+            VirtualModelRunner vmr = Vmr(profile);
+            QosAdmissionService service = Service(profile, capacity: 0);
+            service.ProfileRefreshIntervalMs = 1000;
+            try
+            {
+                (await service.AdmitAsync(vmr, Ctx(), CancellationToken.None)).Complete();
+
+                // Same LastUpdateUtc: the check compares versions, so the runtime is kept.
+                profile.Name = "edited";
+                await Task.Delay(1100);
+                (await service.AdmitAsync(vmr, Ctx(), CancellationToken.None)).Complete();
+
+                service.GetSnapshot(vmr).QosProfileName.Should().Be("test");
+            }
+            finally
+            {
+                await service.DisposeAsync();
+            }
+        }
+
+        public Task ProfileRefreshIntervalMs_IsClamped()
+        {
+            QosProfile profile = FifoProfile(30000);
+            QosAdmissionService service = Service(profile, capacity: 0);
+            service.ProfileRefreshIntervalMs.Should().Be(10000);
+            service.ProfileRefreshIntervalMs = -1;
+            service.ProfileRefreshIntervalMs.Should().Be(0);
+            service.ProfileRefreshIntervalMs = 5;
+            service.ProfileRefreshIntervalMs.Should().Be(1000);
+            service.ProfileRefreshIntervalMs = Int32.MaxValue;
+            service.ProfileRefreshIntervalMs.Should().Be(3600000);
+            return service.DisposeAsync().AsTask();
+        }
+
         public async Task InvalidateCapacity_RaisesCapacityWithoutDroppingParkedRequests()
         {
             QosProfile profile = FifoProfile(5000);

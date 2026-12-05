@@ -37,6 +37,26 @@ namespace Conductor.Server.Services
         }
 
         /// <summary>
+        /// How often, in milliseconds, a runner with a QoS profile re-reads that profile's LastUpdateUtc from the database
+        /// and rebuilds its runtime when the profile changed outside this process, for example through the MCP server or
+        /// another Conductor instance sharing the database. Edits made through this process's REST API rebuild immediately
+        /// through <see cref="Invalidate"/> and do not wait for this interval. The check runs only when the runner admits a
+        /// request, never while it is idle. Default 10000. Zero disables the check. Other values are clamped to the range
+        /// 1000 to 3600000.
+        /// </summary>
+        public int ProfileRefreshIntervalMs
+        {
+            get => _ProfileRefreshIntervalMs;
+            set
+            {
+                if (value <= 0) _ProfileRefreshIntervalMs = 0;
+                else if (value < 1000) _ProfileRefreshIntervalMs = 1000;
+                else if (value > 3600000) _ProfileRefreshIntervalMs = 3600000;
+                else _ProfileRefreshIntervalMs = value;
+            }
+        }
+
+        /// <summary>
         /// Initial delay, in milliseconds, before a faulted scheduler loop resumes. Doubles per consecutive fault up
         /// to <see cref="SchedulerMaxRestartDelayMs"/>. Minimum 10, default 100.
         /// </summary>
@@ -75,6 +95,7 @@ namespace Conductor.Server.Services
         private readonly ConcurrentDictionary<string, QosVmrState> _States = new ConcurrentDictionary<string, QosVmrState>();
         private readonly CancellationTokenSource _ServiceCts = new CancellationTokenSource();
         private int _CapacityRefreshIntervalMs = 5000;
+        private int _ProfileRefreshIntervalMs = 10000;
         private int _SchedulerRestartDelayMs = 100;
         private int _SchedulerMaxRestartDelayMs = 5000;
         private int _StatsRetentionMinutes = 1440;
@@ -427,6 +448,24 @@ namespace Conductor.Server.Services
             state.VmrName = vmr.Name;
             state.TenantId = vmr.TenantId;
 
+            // Detect profile edits made outside this process. Non-blocking: if another request holds the build lock,
+            // this admission skips the check and a later one performs it.
+            if (ProfileCheckDue(state) && !NeedsBuild(state, vmr.QosProfileId) && state.BuildLock.Wait(0))
+            {
+                try
+                {
+                    await CheckProfileVersionAsync(state).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException && _ServiceCts.IsCancellationRequested))
+                {
+                    _Logging?.Debug(_Header + "profile version check failed for vmr=" + vmr.Id + ": " + ex.Message);
+                }
+                finally
+                {
+                    state.BuildLock.Release();
+                }
+            }
+
             if (NeedsBuild(state, vmr.QosProfileId))
             {
                 using (CancellationTokenSource waitCts = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, _ServiceCts.Token))
@@ -483,6 +522,35 @@ namespace Conductor.Server.Services
 
             // A previous build produced no runtime (profile missing or failed to compile): retry periodically, not on every request.
             return retryWindowElapsed;
+        }
+
+        private bool ProfileCheckDue(QosVmrState state)
+        {
+            int intervalMs = _ProfileRefreshIntervalMs;
+            return intervalMs > 0
+                && !String.IsNullOrEmpty(state.ProfileId)
+                && Environment.TickCount64 - Interlocked.Read(ref state.ProfileCheckedTicks) >= intervalMs;
+        }
+
+        private async Task CheckProfileVersionAsync(QosVmrState state)
+        {
+            Interlocked.Exchange(ref state.ProfileCheckedTicks, Environment.TickCount64);
+            string profileId = state.ProfileId;
+            if (String.IsNullOrEmpty(profileId)) return;
+
+            QosProfile profile = await _ProfileLoader(profileId, _ServiceCts.Token).ConfigureAwait(false);
+            long currentVersionMs = ToVersionMs(profile);
+            if (currentVersionMs != Interlocked.Read(ref state.ProfileVersionMs))
+            {
+                _Logging?.Info(_Header + "profile " + profileId + " changed outside this process; rebuilding runtime for vmr=" + state.VmrId);
+                state.Invalidated = true;
+            }
+        }
+
+        private static long ToVersionMs(QosProfile profile)
+        {
+            // Whole milliseconds: the precision every supported database stores.
+            return profile == null ? -1 : profile.LastUpdateUtc.Ticks / TimeSpan.TicksPerMillisecond;
         }
 
         private bool CapacityRefreshDue(QosVmrState state)
@@ -554,6 +622,8 @@ namespace Conductor.Server.Services
                 state.Runtime = fresh;
                 state.ProfileId = desiredProfileId;
                 state.ProfileName = profile?.Name;
+                Interlocked.Exchange(ref state.ProfileVersionMs, ToVersionMs(profile));
+                Interlocked.Exchange(ref state.ProfileCheckedTicks, Environment.TickCount64);
                 state.Invalidated = false;
 
                 foreach (QosAdmissionTicket ticket in parked)

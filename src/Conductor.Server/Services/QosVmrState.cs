@@ -76,6 +76,15 @@ namespace Conductor.Server.Services
         /// <summary>Environment tick count at the last capacity refresh. Interlocked target.</summary>
         public long CapacityCheckedTicks;
 
+        /// <summary>
+        /// LastUpdateUtc, in whole milliseconds, of the profile the current runtime was built from; -1 when no profile was
+        /// loaded. Compared against the database to detect profile edits made outside this process. Interlocked target.
+        /// </summary>
+        public long ProfileVersionMs = -1;
+
+        /// <summary>Environment tick count at the last profile version check. Interlocked target.</summary>
+        public long ProfileCheckedTicks;
+
         /// <summary>Environment tick count at the last runtime build attempt. Interlocked target.</summary>
         public long LastBuildAttemptTicks;
 

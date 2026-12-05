@@ -25,6 +25,26 @@ namespace Conductor.Server.Services
     /// </summary>
     public class HealthCheckService : IDisposable
     {
+        /// <summary>
+        /// How often, in milliseconds, the service re-reads every endpoint from the database and starts, restarts, or
+        /// stops health checks for endpoints that were created, changed, or deleted outside this process, for example by
+        /// the MCP server, another Conductor instance sharing the database, or a backup restore. Changes made through this
+        /// process's REST API are applied immediately and do not wait for this interval.
+        /// Default 30000. Zero disables reconciliation. Other values are clamped to the range 1000 to 3600000.
+        /// Read when <see cref="StartAsync"/> starts the reconciliation loop and before each pass.
+        /// </summary>
+        public int EndpointReconcileIntervalMs
+        {
+            get => _EndpointReconcileIntervalMs;
+            set
+            {
+                if (value <= 0) _EndpointReconcileIntervalMs = 0;
+                else if (value < 1000) _EndpointReconcileIntervalMs = 1000;
+                else if (value > 3600000) _EndpointReconcileIntervalMs = 3600000;
+                else _EndpointReconcileIntervalMs = value;
+            }
+        }
+
         private static readonly string _Header = "[HealthCheckService] ";
 
         private readonly DatabaseDriverBase _Database;
@@ -40,7 +60,11 @@ namespace Conductor.Server.Services
         private readonly ConcurrentDictionary<string, bool> _ImmediateCheckRequested = new ConcurrentDictionary<string, bool>();
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _GroupWakeSignals = new ConcurrentDictionary<string, TaskCompletionSource<bool>>();
         private TaskCompletionSource<bool> _CapacityPulse = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ConcurrentDictionary<string, EndpointReconcileRecord> _AppliedEndpoints = new ConcurrentDictionary<string, EndpointReconcileRecord>(StringComparer.Ordinal);
+        private readonly SemaphoreSlim _ReconcileLock = new SemaphoreSlim(1, 1);
         private CancellationTokenSource _GlobalCancellation;
+        private Task _ReconcileTask;
+        private int _EndpointReconcileIntervalMs = 30000;
         private bool _Disposed;
 
         /// <summary>
@@ -114,6 +138,7 @@ namespace Conductor.Server.Services
 
                 foreach (ModelRunnerEndpoint endpoint in endpoints)
                 {
+                    RecordApplied(endpoint);
                     if (endpoint.Active)
                     {
                         StartHealthCheckTask(endpoint);
@@ -125,6 +150,72 @@ namespace Conductor.Server.Services
             catch (Exception ex)
             {
                 _Logging.Warn(_Header + "start exception:" + Environment.NewLine + ex.ToString());
+            }
+
+            if (_EndpointReconcileIntervalMs > 0)
+            {
+                CancellationToken loopToken = _GlobalCancellation.Token;
+                _ReconcileTask = Task.Run(() => ReconcileLoopAsync(loopToken), loopToken);
+            }
+        }
+
+        /// <summary>
+        /// Re-read every endpoint from the database and bring health checks in line with it: start checks for endpoints
+        /// this process has not seen, restart checks for endpoints whose LastUpdateUtc changed, and stop checks for
+        /// endpoints that no longer exist. Endpoints applied by this process after the pass began are skipped, so a
+        /// concurrent REST change is never overwritten with an older database read. Runs automatically every
+        /// <see cref="EndpointReconcileIntervalMs"/>; callable directly to force a pass.
+        /// Thread-safe: concurrent calls run one at a time.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of endpoints whose health checks were created, updated, or removed. Never negative.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the token is canceled.</exception>
+        public async Task<int> ReconcileEndpointsAsync(CancellationToken token = default)
+        {
+            await _ReconcileLock.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                long passStartedTicks = Environment.TickCount64;
+                List<ModelRunnerEndpoint> endpoints = await EnumerationHelper.EnumerateAllAsync<ModelRunnerEndpoint>(
+                    (request, ct) => _Database.ModelRunnerEndpoint.EnumerateAsync(null, request, ct),
+                    token: token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+
+                int changes = 0;
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (ModelRunnerEndpoint endpoint in endpoints)
+                {
+                    if (endpoint == null || String.IsNullOrEmpty(endpoint.Id)) continue;
+                    seen.Add(endpoint.Id);
+
+                    if (!_AppliedEndpoints.TryGetValue(endpoint.Id, out EndpointReconcileRecord applied))
+                    {
+                        _Logging.Info(_Header + "reconcile: endpoint " + endpoint.Id + " was created outside this process");
+                        OnEndpointCreated(endpoint);
+                        changes++;
+                    }
+                    else if (applied.AppliedTicks < passStartedTicks
+                        && applied.LastUpdateUtcMs != EndpointReconcileRecord.ToMilliseconds(endpoint.LastUpdateUtc))
+                    {
+                        _Logging.Info(_Header + "reconcile: endpoint " + endpoint.Id + " was changed outside this process");
+                        OnEndpointUpdated(endpoint);
+                        changes++;
+                    }
+                }
+
+                foreach (KeyValuePair<string, EndpointReconcileRecord> kvp in _AppliedEndpoints.ToList())
+                {
+                    if (seen.Contains(kvp.Key) || kvp.Value.AppliedTicks >= passStartedTicks) continue;
+                    _Logging.Info(_Header + "reconcile: endpoint " + kvp.Key + " was deleted outside this process");
+                    OnEndpointDeleted(kvp.Key);
+                    changes++;
+                }
+
+                return changes;
+            }
+            finally
+            {
+                _ReconcileLock.Release();
             }
         }
 
@@ -156,6 +247,20 @@ namespace Conductor.Server.Services
                 // Expected
             }
 
+            Task reconcileTask = Interlocked.Exchange(ref _ReconcileTask, null);
+            if (reconcileTask != null)
+            {
+                try
+                {
+                    await reconcileTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected
+                }
+            }
+
+            _AppliedEndpoints.Clear();
             _HealthStates.Clear();
             _CancellationTokens.Clear();
             _RunningTasks.Clear();
@@ -261,7 +366,9 @@ namespace Conductor.Server.Services
         /// </summary>
         public void OnEndpointCreated(ModelRunnerEndpoint endpoint)
         {
-            if (endpoint == null || !endpoint.Active) return;
+            if (endpoint == null) return;
+            RecordApplied(endpoint);
+            if (!endpoint.Active) return;
             _Logging.Debug(_Header + "endpoint created: " + endpoint.Id);
             StartHealthCheckTask(endpoint);
             PulseCapacity();
@@ -273,6 +380,7 @@ namespace Conductor.Server.Services
         public void OnEndpointUpdated(ModelRunnerEndpoint endpoint)
         {
             if (endpoint == null) return;
+            RecordApplied(endpoint);
             _Logging.Debug(_Header + "endpoint updated: " + endpoint.Id);
 
             // Stop existing task
@@ -293,7 +401,8 @@ namespace Conductor.Server.Services
         public void OnEndpointDeleted(string endpointId)
         {
             if (String.IsNullOrEmpty(endpointId)) return;
-            _Logging.Debug(_Header + "endpoint deleted: {endpointId}");
+            _Logging.Debug(_Header + "endpoint deleted: " + endpointId);
+            _AppliedEndpoints.TryRemove(endpointId, out _);
             StopHealthCheckTask(endpointId);
             _HealthStates.TryRemove(endpointId, out _);
             _ImmediateCheckRequested.TryRemove(endpointId, out _);
@@ -374,6 +483,36 @@ namespace Conductor.Server.Services
                 ref _CapacityPulse,
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
             previous.TrySetResult(true);
+        }
+
+        private void RecordApplied(ModelRunnerEndpoint endpoint)
+        {
+            if (endpoint == null || String.IsNullOrEmpty(endpoint.Id)) return;
+            EndpointReconcileRecord record = new EndpointReconcileRecord(endpoint.LastUpdateUtc, Environment.TickCount64);
+            _AppliedEndpoints.AddOrUpdate(endpoint.Id, record, (k, v) => record);
+        }
+
+        private async Task ReconcileLoopAsync(CancellationToken token)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                int intervalMs = _EndpointReconcileIntervalMs;
+                if (intervalMs <= 0) return;
+
+                try
+                {
+                    await Task.Delay(intervalMs, token).ConfigureAwait(false);
+                    await ReconcileEndpointsAsync(token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "endpoint reconciliation failed; retrying after the next interval: " + ex.Message);
+                }
+            }
         }
 
         private void StartHealthCheckTask(ModelRunnerEndpoint endpoint)
@@ -1172,6 +1311,20 @@ namespace Conductor.Server.Services
                     _GlobalCancellation = null;
                 }
 
+                // Let a running reconciliation pass observe the cancellation before its lock is disposed.
+                Task reconcileTask = Interlocked.Exchange(ref _ReconcileTask, null);
+                if (reconcileTask != null)
+                {
+                    try
+                    {
+                        reconcileTask.Wait(TimeSpan.FromSeconds(5));
+                    }
+                    catch (AggregateException)
+                    {
+                        // The loop ends with a cancellation; nothing to report during dispose.
+                    }
+                }
+
                 // Dispose all endpoint-specific cancellation token sources
                 foreach (KeyValuePair<string, CancellationTokenSource> kvp in _CancellationTokens)
                 {
@@ -1188,6 +1341,8 @@ namespace Conductor.Server.Services
                 _RunningTasks.Clear();
                 _ActiveEndpoints.Clear();
                 _EndpointHealthCheckKeys.Clear();
+                _AppliedEndpoints.Clear();
+                _ReconcileLock.Dispose();
             }
 
             _Disposed = true;
