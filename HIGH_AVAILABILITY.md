@@ -39,8 +39,11 @@ You do not get:
 ## Requirements
 
 - Docker with Compose v2, and the stack from `docker/compose.yaml` (it already uses PostgreSQL).
-- A Conductor server image newer than v1.1.1. Newer images re-read endpoints and QoS profiles from the database
-  periodically, so the standby picks up changes made through the primary. **With v1.1.1, the standby keeps the
+- Conductor server v1.1.1 (`jchristn77/conductor-server:v1.1.1`), pulled on or after December 6, 2026. The
+  `v1.1.1` tag was re-published that day: the current image re-reads endpoints and QoS profiles from the database
+  periodically, so the standby picks up changes made through the primary, and it fixes intermittent `502`s on
+  streaming requests through Switchboard. If you pulled it earlier, pull it again
+  (`docker compose pull conductor-primary conductor-standby`). **With an earlier pull, the standby keeps the
   endpoints and QoS profiles it loaded at startup**: restart it (`docker compose restart conductor-standby`) after
   you add, change, or delete endpoints or edit QoS profiles. See [How the standby stays current](#how-the-standby-stays-current).
 - Switchboard v6.0.0 or newer (`jchristn77/switchboard:v6.0.0`). The `v6.0.0` tag was re-published on
@@ -73,7 +76,7 @@ In `docker/compose.yaml`, delete the whole `conductor:` service and put these tw
 
 ```yaml
   conductor-primary:
-    image: jchristn77/conductor-server:v1.1.1   # use an image newer than v1.1.1, see Requirements
+    image: jchristn77/conductor-server:v1.1.1   # pulled on or after December 6, 2026, see Requirements
     container_name: conductor-primary
     volumes:
       - ./conductor.json:/app/conductor.json:ro
@@ -449,7 +452,7 @@ independently.
 ## How the standby stays current
 
 All configuration lives in PostgreSQL, so both containers read the same data. Each container also keeps some of
-it in memory. In images newer than v1.1.1, changes made through the primary reach the standby's memory as follows:
+it in memory. In the current `v1.1.1` image, changes made through the primary reach the standby's memory as follows:
 
 | Change made through the primary | Picked up by the standby |
 |---|---|
@@ -498,5 +501,5 @@ The same applies in the other direction, and to changes made through the MCP ser
 | Long requests fail with `504` | Raise the endpoint's `TimeoutMs` in `sb.json` |
 | Request history shows Switchboard's address as the client | `Webserver.TrustedProxies` does not contain Switchboard's address (`172.30.0.5`), or the containers were not restarted after the change |
 | A change to `sb.json` has no effect | Restart Switchboard. If you removed or renamed an entry, also delete `./switchboard/data` first |
-| Standby does not route to an endpoint created recently | The Conductor image is v1.1.1 or older. Restart the standby, or upgrade |
+| Standby does not route to an endpoint created recently | The Conductor image was pulled before December 6, 2026. Pull it again (see Requirements), or restart the standby |
 | `Pool overlaps with other one on this address space` on `docker compose up` | Choose another subnet in Step 1 and update every `172.30.0.x` address |
