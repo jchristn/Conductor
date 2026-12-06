@@ -16,14 +16,16 @@ You get:
   requests per second (half `GET`, half `POST`): every request sent while the primary was stopped or killed
   succeeded. Requests that arrived while it went down waited up to 2 seconds (the connect timeout) and were then
   served by the standby. This includes `POST` requests, because Switchboard retries a request on the standby only
-  when the primary never received it.
+  when the primary never received it. A `POST` that is being sent to the primary at the instant it dies may have
+  reached it, so Switchboard returns `502` for it instead of risking running it twice.
 - **Detection of a hung primary.** Switchboard probes both containers every second. A primary that accepts
   connections but stops answering is taken out of rotation within about 2 seconds, and new requests go to the
   standby.
 - **Automatic failback** about 3 seconds after the primary passes its health checks again.
 - **Upgrades and restarts** of either Conductor container without taking the API down.
 - **No client changes.** Clients, SDKs, and the dashboard keep using `http://<host>:9000`. Streaming responses
-  (server-sent events) pass through as they are produced.
+  (server-sent events and Ollama's line-delimited JSON) pass through as they are produced, and a client that
+  disconnects mid-stream stops the generation on the model backend, as it does without Switchboard.
 
 You do not get:
 
@@ -41,7 +43,9 @@ You do not get:
   periodically, so the standby picks up changes made through the primary. **With v1.1.1, the standby keeps the
   endpoints and QoS profiles it loaded at startup**: restart it (`docker compose restart conductor-standby`) after
   you add, change, or delete endpoints or edit QoS profiles. See [How the standby stays current](#how-the-standby-stays-current).
-- Switchboard v6.0.0 or newer (`jchristn77/switchboard:v6.0.0`).
+- Switchboard v6.0.0 or newer (`jchristn77/switchboard:v6.0.0`). The `v6.0.0` tag was re-published on
+  December 6, 2026 with the `/_sb/health` route and disconnect handling this guide relies on. If you pulled it
+  earlier, pull it again (`docker compose pull conductor-lb`).
 - Not SQLite for Conductor. Two containers cannot share a SQLite file safely. (Switchboard's own SQLite file is
   fine: only Switchboard uses it.)
 
@@ -153,6 +157,12 @@ Add this service to `docker/compose.yaml`. It takes over host port `9000`:
 
 Mount the whole `data` directory, not just the database file. Switchboard keeps its SQLite database in write-ahead
 log mode, and the `-wal` and `-shm` files next to it must persist with it.
+
+The service needs no `healthcheck:` entry. The image's built-in check probes Switchboard's own liveness route,
+`GET /_sb/health`, on the configured port (`9000` here), and works with the management API off. Switchboard answers
+that route itself and never forwards it to Conductor. Point any external monitor at
+`http://<host>:9000/_sb/health`, not at `/_sb/v1.0/health`, which belongs to the management API and does not exist
+when it is off.
 
 Then point the services that depended on `conductor` at the load balancer. In `conductor-mcp` and `conductor-ui`,
 change:
@@ -346,7 +356,7 @@ docker compose up -d
 docker compose ps
 ```
 
-`conductor-primary` and `conductor-standby` should both show `healthy`. Switchboard's log file shows the settings it
+`conductor-primary`, `conductor-standby`, and `conductor-lb` should all show `healthy`. Switchboard's log file shows the settings it
 imported and both origins becoming healthy:
 
 ```bash
@@ -481,6 +491,7 @@ The same applies in the other direction, and to changes made through the MCP ser
 | Symptom | Cause and fix |
 |---|---|
 | Every request returns `502` "no origin servers are available" | Neither container passes Switchboard's health check. Check `docker compose ps` and `docker logs conductor-primary`. Right after Switchboard starts, this lasts about 2 seconds |
+| `conductor-lb` shows `unhealthy` but traffic flows | The Switchboard image predates the `/_sb/health` route, so its built-in check probes the management API. Run `docker compose pull conductor-lb` and `docker compose up -d conductor-lb` |
 | Requests alternate between primary and standby | The `OriginServers` entries have no `Priority`. Set the priorities from Step 4 and restart `conductor-lb` |
 | Every request goes to the standby | The primary is down or failing its health check. Check `docker compose ps` and `docker logs conductor-primary` |
 | Requests fail with `429` under load | `MaxParallelRequests` and `RateLimitRequestsThreshold` are missing from the origins in `sb.json` |

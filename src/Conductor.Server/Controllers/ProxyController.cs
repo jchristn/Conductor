@@ -1477,9 +1477,10 @@ namespace Conductor.Server.Controllers
             string contentType = response.Content?.Headers?.ContentType?.MediaType;
             if (!String.IsNullOrEmpty(contentType) && contentType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase))
             {
-                // Ensure Cache-Control is set for SSE
+                // Ensure Cache-Control is set for SSE. Do not advertise keep-alive: the web server closes the
+                // connection after a chunked response, and a proxy that pools the connection on the strength of
+                // that header fails the next request it sends on it.
                 ctx.Response.Headers.Add("Cache-Control", "no-cache");
-                ctx.Response.Headers.Add("Connection", "keep-alive");
             }
 
             // Use chunked transfer encoding for the client response

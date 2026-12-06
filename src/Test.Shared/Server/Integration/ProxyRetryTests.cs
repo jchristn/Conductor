@@ -261,6 +261,28 @@ namespace Test.Shared.Server.Integration
             afterStream.TimeToFirstTokenEwmaMs.Should().NotBeNull();
         }
 
+        /// <summary>
+        /// A server-sent-events response does not advertise a keep-alive connection, because the server closes the
+        /// connection once the stream ends. A pooling proxy that trusted the header reused the closed connection and failed.
+        /// </summary>
+        /// <returns>Task.</returns>
+        public async Task StreamedResponse_DoesNotAdvertiseKeepAlive()
+        {
+            ModelRunnerEndpoint good = await _Host.CreateEndpointAsync(ApiTypeEnum.OpenAI, _Good, "sk-good").ConfigureAwait(false);
+            VirtualModelRunner vmr = await _Host.CreateVmrAsync(ApiTypeEnum.OpenAI, new[] { good }).ConfigureAwait(false);
+            _Good.Handler = request => new FakeUpstreamResponse
+            {
+                ContentType = "text/event-stream",
+                StreamChunks = new List<string> { "data: {\"choices\":[]}\n\n", "data: [DONE]\n\n" }
+            };
+
+            HttpResponseMessage streamed = await SendChatAsync(vmr).ConfigureAwait(false);
+
+            streamed.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await streamed.Content.ReadAsStringAsync().ConfigureAwait(false)).Should().Contain("[DONE]");
+            streamed.Headers.Connection.Should().NotContain(value => value.Equals("keep-alive", StringComparison.OrdinalIgnoreCase));
+        }
+
         private async Task<VirtualModelRunner> CreateVmrAsync(FakeUpstreamServer first, FakeUpstreamServer second, Action<VirtualModelRunner> configure = null)
         {
             ModelRunnerEndpoint firstEndpoint = await _Host.CreateEndpointAsync(ApiTypeEnum.OpenAI, first, "sk-first").ConfigureAwait(false);
